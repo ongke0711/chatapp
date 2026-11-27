@@ -39,6 +39,9 @@ const (
 	evChannelRemoved = "channel:removed"
 	evChannelMembers = "channel:members"
 	evAdminPending   = "admin:pending"
+	evMessageUpdated = "message:updated"
+	evChannelUpdated = "channel:updated"
+	evUserUpdated    = "user:updated"
 )
 
 // App chứa trạng thái phía Go; các method public được bind cho frontend.
@@ -251,6 +254,12 @@ func (a *App) forwardEvent(env protocol.Envelope) {
 		name = evChannelMembers
 	case protocol.EvAdminPending:
 		name = evAdminPending
+	case protocol.EvMessageUpdated:
+		name = evMessageUpdated
+	case protocol.EvChannelUpdated:
+		name = evChannelUpdated
+	case protocol.EvUserUpdated:
+		name = evUserUpdated
 	default:
 		return
 	}
@@ -517,6 +526,103 @@ func (a *App) SendMessage(channelID int64, text string, attachmentIDs []int64, c
 	})
 }
 
+// DeleteMessage xoá tin nhắn (người gửi trong 60 phút, quản trị mọi lúc).
+func (a *App) DeleteMessage(id int64) (protocol.Message, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.Message, error) {
+		return c.DeleteMessage(ctx, id)
+	})
+}
+
+// DeleteAttachment bỏ một file khỏi tin nhắn.
+func (a *App) DeleteAttachment(messageID, attachmentID int64) (protocol.Message, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.Message, error) {
+		return c.DeleteAttachment(ctx, messageID, attachmentID)
+	})
+}
+
+func (a *App) RenameChannel(id int64, name string) (protocol.Channel, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.Channel, error) {
+		return c.RenameChannel(ctx, id, name)
+	})
+}
+
+// ---------- ảnh đại diện ----------
+
+// PickAndSetAvatar mở hộp thoại chọn ảnh rồi đặt làm ảnh đại diện.
+// Trả về user mới, hoặc nil nếu người dùng hủy.
+func (a *App) PickAndSetAvatar() (*protocol.User, error) {
+	c, err := a.currentClient()
+	if err != nil {
+		return nil, err
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   "Chọn ảnh đại diện",
+		Filters: []runtime.FileFilter{{DisplayName: "Ảnh", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp"}},
+	})
+	if err != nil || path == "" {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	u, err := c.UploadAvatar(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (a *App) RemoveAvatar() (protocol.User, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.User, error) {
+		return c.RemoveAvatar(ctx)
+	})
+}
+
+// ---------- sao lưu / phục hồi (quản trị) ----------
+
+// AdminBackup hỏi nơi lưu rồi tải bản sao lưu; trả về đường dẫn (rỗng nếu hủy).
+func (a *App) AdminBackup() (string, error) {
+	c, err := a.currentClient()
+	if err != nil {
+		return "", err
+	}
+	home, _ := os.UserHomeDir()
+	dst, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:            "Lưu bản sao lưu",
+		DefaultFilename:  "chat-backup-" + time.Now().Format("20060102-150405") + ".zip",
+		DefaultDirectory: home,
+		Filters:          []runtime.FileFilter{{DisplayName: "Bản sao lưu (.zip)", Pattern: "*.zip"}},
+	})
+	if err != nil || dst == "" {
+		return "", err
+	}
+	if !strings.HasSuffix(strings.ToLower(dst), ".zip") {
+		dst += ".zip"
+	}
+	if err := c.AdminBackup(a.ctx, dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// PickBackupFile mở hộp thoại chọn file sao lưu (.zip); rỗng nếu hủy.
+func (a *App) PickBackupFile() (string, error) {
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   "Chọn bản sao lưu để phục hồi",
+		Filters: []runtime.FileFilter{{DisplayName: "Bản sao lưu (.zip)", Pattern: "*.zip"}},
+	})
+}
+
+// AdminRestore gửi file sao lưu lên máy chủ để phục hồi; tiến trình phát qua upload:progress (key "restore").
+func (a *App) AdminRestore(path string) (chatnet.RestoreResult, error) {
+	c, err := a.currentClient()
+	if err != nil {
+		return chatnet.RestoreResult{}, err
+	}
+	return c.AdminRestore(a.ctx, path, func(sent, total int64) {
+		runtime.EventsEmit(a.ctx, evUploadProg, UploadProgress{Key: "restore", Sent: sent, Total: total})
+	})
+}
+
 // ---------- file ----------
 
 // PickFiles mở hộp thoại chọn nhiều file.
@@ -614,9 +720,18 @@ func (a *App) Notify(title, body string) {
 // cách proxy tới server kèm token (WebView không cần biết token).
 func (a *App) attachmentHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest, ok := strings.CutPrefix(r.URL.Path, "/attach/")
-		id, err := strconv.ParseInt(rest, 10, 64)
-		if !ok || err != nil || r.Method != http.MethodGet {
+		var apiPath string
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/attach/"); ok {
+			if id, err := strconv.ParseInt(rest, 10, 64); err == nil {
+				apiPath = fmt.Sprintf("/api/files/%d?inline=1", id)
+			}
+		} else if rest, ok := strings.CutPrefix(r.URL.Path, "/avatar/"); ok {
+			// /avatar/{userId}?v=<avatarVer>: v chỉ để WebView không dùng ảnh cache cũ.
+			if id, err := strconv.ParseInt(rest, 10, 64); err == nil {
+				apiPath = fmt.Sprintf("/api/avatars/%d", id)
+			}
+		}
+		if apiPath == "" || r.Method != http.MethodGet {
 			http.NotFound(w, r)
 			return
 		}
@@ -625,7 +740,7 @@ func (a *App) attachmentHandler() http.Handler {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
-		resp, err := c.FetchFile(r.Context(), id, true)
+		resp, err := c.Fetch(r.Context(), apiPath)
 		if err != nil {
 			http.Error(w, fmt.Sprint(err), http.StatusBadGateway)
 			return

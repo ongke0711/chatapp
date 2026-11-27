@@ -6,12 +6,20 @@ export function AddMembers(arg1, arg2) {
   return window['go']['main']['App']['AddMembers'](arg1, arg2);
 }
 
+export function AdminBackup() {
+  return window['go']['main']['App']['AdminBackup']();
+}
+
 export function AdminCreateUser(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['AdminCreateUser'](arg1, arg2, arg3, arg4);
 }
 
 export function AdminPending() {
   return window['go']['main']['App']['AdminPending']();
+}
+
+export function AdminRestore(arg1) {
+  return window['go']['main']['App']['AdminRestore'](arg1);
 }
 
 export function AdminSetPassword(arg1, arg2) {
@@ -40,6 +48,14 @@ export function ConnStatus() {
 
 export function CreateChannel(arg1, arg2) {
   return window['go']['main']['App']['CreateChannel'](arg1, arg2);
+}
+
+export function DeleteAttachment(arg1, arg2) {
+  return window['go']['main']['App']['DeleteAttachment'](arg1, arg2);
+}
+
+export function DeleteMessage(arg1) {
+  return window['go']['main']['App']['DeleteMessage'](arg1);
 }
 
 export function DeleteUser(arg1) {
@@ -86,6 +102,14 @@ export function OpenDM(arg1) {
   return window['go']['main']['App']['OpenDM'](arg1);
 }
 
+export function PickAndSetAvatar() {
+  return window['go']['main']['App']['PickAndSetAvatar']();
+}
+
+export function PickBackupFile() {
+  return window['go']['main']['App']['PickBackupFile']();
+}
+
 export function PickFiles() {
   return window['go']['main']['App']['PickFiles']();
 }
@@ -94,8 +118,16 @@ export function Register(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['Register'](arg1, arg2, arg3, arg4);
 }
 
+export function RemoveAvatar() {
+  return window['go']['main']['App']['RemoveAvatar']();
+}
+
 export function RemoveMember(arg1, arg2) {
   return window['go']['main']['App']['RemoveMember'](arg1, arg2);
+}
+
+export function RenameChannel(arg1, arg2) {
+  return window['go']['main']['App']['RenameChannel'](arg1, arg2);
 }
 
 export function RequestPasswordReset(arg1, arg2) {

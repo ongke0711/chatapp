@@ -24,14 +24,14 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "Chat nội bộ",
+		Title:     "Gửi tin nhắn nội bộ",
 		Width:     1100,
 		Height:    720,
 		MinWidth:  720,
 		MinHeight: 480,
 		AssetServer: &assetserver.Options{
 			Assets:  assets,
-			Handler: app.attachmentHandler(), // phục vụ /attach/{id} (xem trước ảnh)
+			Handler: app.attachmentHandler(), // phục vụ /attach/{id} (xem trước ảnh) và /avatar/{userId}
 		},
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 1},
 		OnStartup:        app.startup,
@@ -42,7 +42,7 @@ func main() {
 		},
 		Bind: []interface{}{app},
 		Mac: &mac.Options{
-			About: &mac.AboutInfo{Title: "Chat nội bộ", Message: "Ứng dụng chat nội bộ công ty"},
+			About: &mac.AboutInfo{Title: "Gửi tin nhắn nội bộ", Message: "Ứng dụng chat nội bộ công ty"},
 		},
 	})
 	if err != nil {

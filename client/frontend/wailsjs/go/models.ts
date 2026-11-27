@@ -21,6 +21,44 @@ export namespace main {
 
 }
 
+export namespace net {
+	
+	export class RestoreResult {
+	    // Go type: time
+	    backupCreatedAt: any;
+	    previousDataDir: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.backupCreatedAt = this.convertValues(source["backupCreatedAt"], null);
+	        this.previousDataDir = source["previousDataDir"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace protocol {
 	
 	export class AdminPending {
@@ -45,6 +83,7 @@ export namespace protocol {
 	    isAdmin: boolean;
 	    mustChangePassword?: boolean;
 	    disabled?: boolean;
+	    avatarVer?: number;
 	    status: string;
 	    resetRequested: boolean;
 	    // Go type: time
@@ -63,6 +102,7 @@ export namespace protocol {
 	        this.isAdmin = source["isAdmin"];
 	        this.mustChangePassword = source["mustChangePassword"];
 	        this.disabled = source["disabled"];
+	        this.avatarVer = source["avatarVer"];
 	        this.status = source["status"];
 	        this.resetRequested = source["resetRequested"];
 	        this.createdAt = this.convertValues(source["createdAt"], null);
@@ -113,6 +153,7 @@ export namespace protocol {
 	    peerId?: number;
 	    createdBy?: number;
 	    memberCount: number;
+	    isDefault?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Channel(source);
@@ -126,6 +167,7 @@ export namespace protocol {
 	        this.peerId = source["peerId"];
 	        this.createdBy = source["createdBy"];
 	        this.memberCount = source["memberCount"];
+	        this.isDefault = source["isDefault"];
 	    }
 	}
 	export class Message {
@@ -136,6 +178,7 @@ export namespace protocol {
 	    attachments: Attachment[];
 	    // Go type: time
 	    createdAt: any;
+	    deleted?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Message(source);
@@ -149,6 +192,7 @@ export namespace protocol {
 	        this.text = source["text"];
 	        this.attachments = this.convertValues(source["attachments"], Attachment);
 	        this.createdAt = this.convertValues(source["createdAt"], null);
+	        this.deleted = source["deleted"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -177,6 +221,7 @@ export namespace protocol {
 	    isAdmin: boolean;
 	    mustChangePassword?: boolean;
 	    disabled?: boolean;
+	    avatarVer?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new User(source);
@@ -191,6 +236,7 @@ export namespace protocol {
 	        this.isAdmin = source["isAdmin"];
 	        this.mustChangePassword = source["mustChangePassword"];
 	        this.disabled = source["disabled"];
+	        this.avatarVer = source["avatarVer"];
 	    }
 	}
 

@@ -19,6 +19,9 @@
         <string>iconfile</string>
         <key>LSMinimumSystemVersion</key>
         <string>12.0.0</string>
+        <!-- Không cho macOS App Nap treo ứng dụng khi chạy nền (giữ kết nối chat). -->
+        <key>NSAppSleepDisabled</key>
+        <true/>
         <key>NSHighResolutionCapable</key>
         <string>true</string>
         <key>NSHumanReadableCopyright</key>

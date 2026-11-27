@@ -2,6 +2,7 @@
 package net
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -297,24 +299,65 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Upload tải file lên server (stream, không đọc hết vào RAM).
+// Upload tải file đính kèm lên server (stream, không đọc hết vào RAM).
 func (c *Client) Upload(ctx context.Context, path string, progress func(sent, total int64)) (protocol.Attachment, error) {
 	var att protocol.Attachment
-	name := filepath.Base(path)
-	if !protocol.ExtAllowed(name) {
+	if name := filepath.Base(path); !protocol.ExtAllowed(name) {
 		return att, fmt.Errorf("loại file không được phép: %s", filepath.Ext(name))
 	}
+	return att, c.postFile(ctx, "/api/files", path, progress, &att)
+}
+
+// UploadAvatar đặt ảnh đại diện từ file ảnh.
+func (c *Client) UploadAvatar(ctx context.Context, path string) (protocol.User, error) {
+	var u protocol.User
+	return u, c.postFile(ctx, "/api/me/avatar", path, nil, &u)
+}
+
+func (c *Client) RemoveAvatar(ctx context.Context) (protocol.User, error) {
+	var u protocol.User
+	return u, c.doJSON(ctx, "DELETE", "/api/me/avatar", nil, &u)
+}
+
+// RestoreResult là kết quả phục hồi dữ liệu.
+type RestoreResult struct {
+	BackupCreatedAt time.Time `json:"backupCreatedAt"`
+	PreviousDataDir string    `json:"previousDataDir"`
+}
+
+// AdminRestore gửi file sao lưu lên để phục hồi.
+func (c *Client) AdminRestore(ctx context.Context, path string, progress func(sent, total int64)) (RestoreResult, error) {
+	var out RestoreResult
+	return out, c.postFile(ctx, "/api/admin/restore", path, progress, &out)
+}
+
+// AdminBackup tải bản sao lưu về dst và kiểm tra file zip đọc được.
+func (c *Client) AdminBackup(ctx context.Context, dst string) error {
+	if err := c.getToFile(ctx, "/api/admin/backup", dst); err != nil {
+		return err
+	}
+	zr, err := zip.OpenReader(dst)
+	if err != nil {
+		os.Remove(dst)
+		return errors.New("bản sao lưu tải về bị lỗi, hãy thử lại")
+	}
+	return zr.Close()
+}
+
+// postFile gửi file dạng multipart (field "file") và giải mã JSON trả về vào out.
+func (c *Client) postFile(ctx context.Context, apiPath, path string, progress func(sent, total int64), out any) error {
+	name := filepath.Base(path)
 	f, err := os.Open(path)
 	if err != nil {
-		return att, err
+		return err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return att, err
+		return err
 	}
 	if st.IsDir() {
-		return att, errors.New("không gửi được thư mục, hãy nén thành .zip")
+		return errors.New("không gửi được thư mục, hãy nén thành .zip")
 	}
 
 	pr, pw := io.Pipe()
@@ -331,26 +374,31 @@ func (c *Client) Upload(ctx context.Context, path string, progress func(sent, to
 	}()
 
 	body := &progressReader{r: pr, total: st.Size(), progress: progress}
-	req, err := c.newReq(ctx, "POST", "/api/files", body)
+	req, err := c.newReq(ctx, "POST", apiPath, body)
 	if err != nil {
 		pr.Close()
-		return att, err
+		return err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := c.bulk.Do(req)
 	if err != nil {
-		return att, fmt.Errorf("upload thất bại: %w", err)
+		return fmt.Errorf("gửi file thất bại: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return att, decodeErr(resp)
+		return decodeErr(resp)
 	}
-	return att, json.NewDecoder(resp.Body).Decode(&att)
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Download tải file đính kèm về dst (ghi file tạm rồi đổi tên).
+// Download tải file đính kèm về dst.
 func (c *Client) Download(ctx context.Context, id int64, dst string) error {
-	resp, err := c.FetchFile(ctx, id, false)
+	return c.getToFile(ctx, fmt.Sprintf("/api/files/%d", id), dst)
+}
+
+// getToFile tải apiPath về dst (ghi file tạm rồi đổi tên).
+func (c *Client) getToFile(ctx context.Context, apiPath, dst string) error {
+	resp, err := c.Fetch(ctx, apiPath)
 	if err != nil {
 		return err
 	}
@@ -371,13 +419,18 @@ func (c *Client) Download(ctx context.Context, id int64, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
-// FetchFile mở luồng tải file; caller phải đóng resp.Body.
+// FetchFile mở luồng tải file đính kèm; caller phải đóng resp.Body.
 func (c *Client) FetchFile(ctx context.Context, id int64, inline bool) (*http.Response, error) {
 	path := fmt.Sprintf("/api/files/%d", id)
 	if inline {
 		path += "?inline=1"
 	}
-	req, err := c.newReq(ctx, "GET", path, nil)
+	return c.Fetch(ctx, path)
+}
+
+// Fetch mở luồng GET apiPath (không giới hạn thời gian); caller phải đóng resp.Body.
+func (c *Client) Fetch(ctx context.Context, apiPath string) (*http.Response, error) {
+	req, err := c.newReq(ctx, "GET", apiPath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -392,6 +445,23 @@ func (c *Client) FetchFile(ctx context.Context, id int64, inline bool) (*http.Re
 	return resp, nil
 }
 
+// ---------- tin nhắn, nhóm ----------
+
+func (c *Client) DeleteMessage(ctx context.Context, id int64) (protocol.Message, error) {
+	var m protocol.Message
+	return m, c.doJSON(ctx, "DELETE", fmt.Sprintf("/api/messages/%d", id), nil, &m)
+}
+
+func (c *Client) DeleteAttachment(ctx context.Context, messageID, attachmentID int64) (protocol.Message, error) {
+	var m protocol.Message
+	return m, c.doJSON(ctx, "DELETE", fmt.Sprintf("/api/messages/%d/attachments/%d", messageID, attachmentID), nil, &m)
+}
+
+func (c *Client) RenameChannel(ctx context.Context, id int64, name string) (protocol.Channel, error) {
+	var ch protocol.Channel
+	return ch, c.doJSON(ctx, "PATCH", fmt.Sprintf("/api/channels/%d", id), protocol.RenameChannelRequest{Name: name}, &ch)
+}
+
 // ---------- realtime ----------
 
 // Status của kết nối realtime.
@@ -403,27 +473,86 @@ const (
 
 // Run giữ kết nối WebSocket, tự kết nối lại với backoff tới khi ctx hủy
 // hoặc token hết hạn (trả về ErrUnauthorized).
+//
+// Khi rớt kết nối, client thử lại ngay rồi giãn dần tới tối đa 10 giây; trạng thái
+// "offline" chỉ báo ra nếu kết nối lại không thành công trong vài giây, để giao diện
+// không nhấp nháy "Mất kết nối" khi mạng chập chờn.
 func (c *Client) Run(ctx context.Context, onEvent func(protocol.Envelope), onStatus func(string)) error {
-	backoff := time.Second
+	backoff := 500 * time.Millisecond
+	var offlineTimer *time.Timer
+	stopOffline := func() {
+		if offlineTimer != nil {
+			offlineTimer.Stop()
+			offlineTimer = nil
+		}
+	}
+	defer stopOffline()
+	onStatus(StatusConnecting)
 	for {
-		onStatus(StatusConnecting)
 		err := c.runOnce(ctx, onEvent, func() {
-			backoff = time.Second
+			backoff = 500 * time.Millisecond
+			stopOffline()
 			onStatus(StatusOnline)
 		})
-		onStatus(StatusOffline)
 		if ctx.Err() != nil {
+			onStatus(StatusOffline)
 			return ctx.Err()
 		}
 		if errors.Is(err, ErrUnauthorized) {
+			onStatus(StatusOffline)
 			return err
+		}
+		if err != nil {
+			log.Printf("realtime: mất kết nối: %v", err)
+		}
+		if offlineTimer == nil {
+			onStatus(StatusConnecting)
+			offlineTimer = time.AfterFunc(4*time.Second, func() { onStatus(StatusOffline) })
 		}
 		select {
 		case <-ctx.Done():
+			onStatus(StatusOffline)
 			return ctx.Err()
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 30*time.Second)
+		backoff = min(backoff*2, 10*time.Second)
+	}
+}
+
+// Ping từ phía client giữ cho NAT/tường lửa không cắt kết nối "rảnh" và phát hiện
+// sớm kết nối đã chết (máy chủ tắt, đổi mạng, máy ngủ dậy).
+const (
+	clientPingInterval = 20 * time.Second
+	clientPongTimeout  = 25 * time.Second
+	clientMaxMissed    = 2
+)
+
+func keepAlive(ctx context.Context, conn *websocket.Conn) {
+	t := time.NewTicker(clientPingInterval)
+	defer t.Stop()
+	missed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pctx, cancel := context.WithTimeout(ctx, clientPongTimeout)
+			err := conn.Ping(pctx)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				missed = 0
+				continue
+			}
+			missed++
+			if missed >= clientMaxMissed {
+				log.Printf("realtime: máy chủ không phản hồi ping %d lần, kết nối lại", missed)
+				conn.CloseNow()
+				return
+			}
+		}
 	}
 }
 
@@ -458,6 +587,9 @@ func (c *Client) runOnce(ctx context.Context, onEvent func(protocol.Envelope), o
 		conn.CloseNow()
 	}()
 	onConnected()
+	kctx, stopKA := context.WithCancel(ctx)
+	defer stopKA()
+	go keepAlive(kctx, conn)
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
