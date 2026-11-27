@@ -1,0 +1,30 @@
+[Unit]
+Description=Chat noi bo (chat-server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chat
+Group=chat
+# Tham số chạy (cổng, TLS, giới hạn upload) nằm trong file này:
+EnvironmentFile=/etc/chat-server/chat-server.env
+ExecStart=/opt/chat-server/chat-server serve -data /var/lib/chat-server $CHAT_OPTS
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+
+# Hạn chế quyền: chỉ được ghi vào thư mục dữ liệu
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/chat-server
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

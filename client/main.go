@@ -13,6 +13,13 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// defaultServerURL được nhúng lúc build để màn hình đăng nhập điền sẵn địa chỉ máy chủ:
+//
+//	make client SERVER_URL=https://chat.congty.local:8443
+//
+// Địa chỉ đã lưu trong config.json (sau lần đăng nhập đầu) được ưu tiên hơn.
+var defaultServerURL string
+
 func main() {
 	app := NewApp()
 

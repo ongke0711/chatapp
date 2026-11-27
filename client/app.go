@@ -116,7 +116,11 @@ type Settings struct {
 func (a *App) GetSettings() Settings {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return Settings{ServerURL: a.cfg.ServerURL, Username: a.cfg.Username, HasToken: a.cfg.Token != "",
+	server := a.cfg.ServerURL
+	if server == "" {
+		server = strings.TrimSpace(defaultServerURL)
+	}
+	return Settings{ServerURL: server, Username: a.cfg.Username, HasToken: a.cfg.Token != "",
 		Profile: os.Getenv("CHATAPP_PROFILE")}
 }
 

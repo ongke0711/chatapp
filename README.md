@@ -60,10 +60,32 @@ CHATAPP_PROFILE=b "client/build/bin/Chat nội bộ.app/Contents/MacOS/ChatNoiBo
 
 ```sh
 make server-linux server-windows   # dist/chat-server-*
-make client                        # client/build/bin/Chat nội bộ.app (macOS)
+make server-bundle                 # dist/chat-server-linux-amd64.tar.gz (file chạy + script cài systemd)
+make client                        # client/build/bin/Chat nội bộ.app (macOS, kiến trúc của máy build)
+make client-mac-universal          # dist/ChatNoiBo-macos-universal.zip (Intel + Apple Silicon)
 make client-windows                # client/build/bin/ChatNoiBo.exe (cross-compile từ macOS/Linux)
 make client-windows-installer      # bộ cài NSIS (cần makensis)
 make test
+```
+
+**Điền sẵn địa chỉ máy chủ:** truyền `SERVER_URL` khi build client để màn hình đăng nhập có sẵn địa chỉ, nhân viên chỉ cần nhập tài khoản. Người dùng vẫn sửa được ô này, và sau lần đăng nhập đầu, địa chỉ lưu trong `config.json` được ưu tiên.
+
+```sh
+make client-mac-universal client-windows-installer SERVER_URL=https://chat.congty.local:8443
+```
+
+**Cài server trên Linux (systemd):** chép `dist/chat-server-linux-amd64.tar.gz` lên máy chủ rồi chạy:
+
+```sh
+tar xzf chat-server-linux-amd64.tar.gz && cd chat-server
+sudo ./install.sh --admin admin --admin-password 'MatKhau123'
+# HTTPS: thêm --tls-cert server.crt --tls-key server.key ; đổi cổng: --port 9000
+```
+
+Script tạo user hệ thống `chat`, cài file chạy vào `/opt/chat-server`, dữ liệu vào `/var/lib/chat-server`, cấu hình vào `/etc/chat-server/chat-server.env`, rồi bật dịch vụ `chat-server`. Muốn cập nhật phiên bản thì chạy lại `sudo ./install.sh` với gói mới: dữ liệu và cấu hình được giữ nguyên. Thêm tài khoản:
+
+```sh
+sudo runuser -u chat -- /opt/chat-server/chat-server useradd -data /var/lib/chat-server -u lan -p 'MatKhau456' -name "Nguyễn Thị Lan"
 ```
 
 Các lệnh của server:
@@ -83,7 +105,7 @@ Các lệnh của server:
 - **HTTPS (nên bật):** cấp chứng chỉ từ CA nội bộ rồi chạy `-tls-cert server.crt -tls-key server.key`. Client sẽ tin chứng chỉ nếu CA đã được cài vào máy (qua GPO hoặc Keychain). Nếu chưa cài, điền đường dẫn file CA vào `caFile` trong file cấu hình client:
   - macOS: `~/Library/Application Support/chatapp/config.json`
   - Windows: `%APPDATA%\chatapp\config.json`
-- **Chạy như dịch vụ:** Linux dùng systemd (`ExecStart=/opt/chat/chat-server -data /var/lib/chat`). Windows dùng NSSM hoặc `sc create`.
+- **Chạy như dịch vụ:** Linux dùng `deploy/install.sh` (xem mục trên, unit mẫu ở `deploy/chat-server.service`). Windows dùng NSSM hoặc `sc create`.
 
 ## Giao thức
 
