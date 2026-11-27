@@ -90,6 +90,14 @@ var migrations = []string{
 	);
 	CREATE INDEX attachments_message ON attachments(message_id);
 	INSERT INTO channels(type, name, created_at) VALUES ('group', 'general', strftime('%s','now'));`,
+
+	// 2: quản trị, duyệt tài khoản, đặt lại mật khẩu, nhóm có thành viên riêng.
+	// Tài khoản cũ giữ trạng thái active; kênh nhóm cũ có created_by NULL (chỉ quản trị quản lý).
+	`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN reset_requested_at INTEGER;
+	ALTER TABLE channels ADD COLUMN created_by INTEGER REFERENCES users(id);`,
 }
 
 func (s *Store) migrate() error {
@@ -126,17 +134,42 @@ func isUnique(err error) bool {
 
 // ---------- users ----------
 
-// CreateUser tạo người dùng và thêm vào mọi kênh nhóm hiện có
-// (công ty nhỏ: kênh nhóm mặc định công khai).
-func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordHash string) (protocol.User, error) {
+// userCols là các cột dùng cho protocol.User (alias bảng users = u).
+const userCols = `u.id, u.username, u.display_name, u.is_admin, u.must_change_password, u.status`
+
+func scanUser(sc interface{ Scan(...any) error }, u *protocol.User, status *string) error {
+	var admin, mustChange int
+	var st string
+	if err := sc.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &st); err != nil {
+		return err
+	}
+	u.IsAdmin = admin != 0
+	u.MustChangePassword = mustChange != 0
+	u.Disabled = st == protocol.StatusDisabled
+	if status != nil {
+		*status = st
+	}
+	return nil
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// CreateUser tạo người dùng. Tài khoản active được thêm vào #general;
+// tài khoản pending chưa vào kênh nào cho tới khi được duyệt.
+func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordHash, status string, isAdmin bool) (protocol.User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return protocol.User{}, err
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO users(username, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)`,
-		username, displayName, passwordHash, time.Now().Unix())
+		`INSERT INTO users(username, display_name, password_hash, created_at, status, is_admin) VALUES (?, ?, ?, ?, ?, ?)`,
+		username, displayName, passwordHash, time.Now().Unix(), status, b2i(isAdmin))
 	if err != nil {
 		if isUnique(err) {
 			return protocol.User{}, ErrExists
@@ -144,62 +177,130 @@ func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordH
 		return protocol.User{}, err
 	}
 	id, _ := res.LastInsertId()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO channel_members(channel_id, user_id) SELECT id, ? FROM channels WHERE type = 'group'`, id); err != nil {
-		return protocol.User{}, err
+	if status == protocol.StatusActive {
+		if err := joinGeneral(ctx, tx, id); err != nil {
+			return protocol.User{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return protocol.User{}, err
 	}
-	return protocol.User{ID: id, Username: username, DisplayName: displayName}, nil
+	return protocol.User{ID: id, Username: username, DisplayName: displayName, IsAdmin: isAdmin}, nil
 }
 
-// UserCredentials trả về user và mật khẩu đã băm theo username.
-func (s *Store) UserCredentials(ctx context.Context, username string) (protocol.User, string, error) {
+func joinGeneral(ctx context.Context, tx *sql.Tx, userID int64) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO channel_members(channel_id, user_id)
+		 SELECT id, ? FROM channels WHERE type = 'group' AND name = ?`, userID, GeneralChannel)
+	return err
+}
+
+// GeneralID trả về id của kênh #general.
+func (s *Store) GeneralID(ctx context.Context) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM channels WHERE type = 'group' AND name = ?`, GeneralChannel).Scan(&id)
+	return id, err
+}
+
+// UserCredentials trả về user, trạng thái và mật khẩu đã băm theo username.
+func (s *Store) UserCredentials(ctx context.Context, username string) (protocol.User, string, string, error) {
 	var u protocol.User
-	var hash string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, username, display_name, password_hash FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &hash)
+	var status, hash string
+	row := s.db.QueryRowContext(ctx, `SELECT `+userCols+`, u.password_hash FROM users u WHERE u.username = ?`, username)
+	var admin, mustChange int
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &status, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		return u, "", ErrNotFound
+		return u, "", "", ErrNotFound
 	}
-	return u, hash, err
+	u.IsAdmin, u.MustChangePassword = admin != 0, mustChange != 0
+	return u, status, hash, err
 }
 
-// SetPassword đổi mật khẩu và hủy mọi phiên đăng nhập cũ của user.
+// PasswordHash trả về mật khẩu đã băm của user.
+func (s *Store) PasswordHash(ctx context.Context, userID int64) (string, error) {
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return h, err
+}
+
+// SetPassword đổi mật khẩu theo username và hủy mọi phiên đăng nhập cũ (dùng cho CLI).
 func (s *Store) SetPassword(ctx context.Context, username, passwordHash string) error {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return s.UpdatePassword(ctx, id, passwordHash, false, "")
+}
+
+// UpdatePassword đặt mật khẩu mới cho user.
+//   - mustChange: bắt đổi mật khẩu ở lần đăng nhập tới (mật khẩu tạm do quản trị đặt).
+//   - keepSession: hash token của phiên được giữ lại ("" = hủy mọi phiên).
+//
+// Yêu cầu đặt lại mật khẩu (nếu có) được xoá.
+func (s *Store) UpdatePassword(ctx context.Context, userID int64, passwordHash string, mustChange bool, keepSession string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE username = ?`, passwordHash, username)
+	res, err := tx.ExecContext(ctx,
+		`UPDATE users SET password_hash = ?, must_change_password = ?, reset_requested_at = NULL WHERE id = ?`,
+		passwordHash, b2i(mustChange), userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)`, username); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, keepSession); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// RequestReset ghi nhận yêu cầu đặt lại mật khẩu của một tài khoản active.
+// Trả về false nếu username không tồn tại hoặc không active.
+func (s *Store) RequestReset(ctx context.Context, username string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE users SET reset_requested_at = ? WHERE username = ? AND status = ?`,
+		time.Now().Unix(), username, protocol.StatusActive)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 func (s *Store) User(ctx context.Context, id int64) (protocol.User, error) {
 	var u protocol.User
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, display_name FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName)
+	err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users u WHERE u.id = ?`, id), &u, nil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	return u, err
 }
 
+// UserStatus trả về trạng thái tài khoản.
+func (s *Store) UserStatus(ctx context.Context, id int64) (string, error) {
+	var st string
+	err := s.db.QueryRowContext(ctx, `SELECT status FROM users WHERE id = ?`, id).Scan(&st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return st, err
+}
+
+// Users trả về tài khoản active và disabled (không gồm tài khoản chờ duyệt).
 func (s *Store) Users(ctx context.Context) ([]protocol.User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name FROM users ORDER BY display_name COLLATE NOCASE`)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+userCols+` FROM users u WHERE u.status != ? ORDER BY u.display_name COLLATE NOCASE`, protocol.StatusPending)
 	if err != nil {
 		return nil, err
 	}
@@ -207,10 +308,151 @@ func (s *Store) Users(ctx context.Context) ([]protocol.User, error) {
 	out := []protocol.User{}
 	for rows.Next() {
 		var u protocol.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName); err != nil {
+		if err := scanUser(rows, &u, nil); err != nil {
 			return nil, err
 		}
+		u.MustChangePassword = false // chỉ người đó cần biết
 		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// AdminUsers trả về mọi tài khoản cho trang quản trị.
+func (s *Store) AdminUsers(ctx context.Context) ([]protocol.AdminUser, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+userCols+`, u.reset_requested_at IS NOT NULL, u.created_at FROM users u
+		 ORDER BY u.status = 'pending' DESC, u.display_name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []protocol.AdminUser{}
+	for rows.Next() {
+		var a protocol.AdminUser
+		var admin, mustChange, reset int
+		var created int64
+		if err := rows.Scan(&a.ID, &a.Username, &a.DisplayName, &admin, &mustChange, &a.Status, &reset, &created); err != nil {
+			return nil, err
+		}
+		a.IsAdmin, a.MustChangePassword, a.ResetRequested = admin != 0, mustChange != 0, reset != 0
+		a.Disabled = a.Status == protocol.StatusDisabled
+		a.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AdminPending đếm tài khoản chờ duyệt và yêu cầu đặt lại mật khẩu.
+func (s *Store) AdminPending(ctx context.Context) (protocol.AdminPending, error) {
+	var p protocol.AdminPending
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(status = 'pending'), 0),
+		        COALESCE(SUM(status = 'active' AND reset_requested_at IS NOT NULL), 0) FROM users`).
+		Scan(&p.PendingUsers, &p.ResetRequests)
+	return p, err
+}
+
+// AdminIDs trả về id các quản trị đang hoạt động.
+func (s *Store) AdminIDs(ctx context.Context) ([]int64, error) {
+	return s.ids(ctx, `SELECT id FROM users WHERE is_admin = 1 AND status = ?`, protocol.StatusActive)
+}
+
+// CountAdmins đếm quản trị đang hoạt động.
+func (s *Store) CountAdmins(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1 AND status = ?`, protocol.StatusActive).Scan(&n)
+	return n, err
+}
+
+// SetAdmin cấp hoặc bỏ quyền quản trị theo username.
+func (s *Store) SetAdmin(ctx context.Context, username string, admin bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin = ? WHERE username = ?`, b2i(admin), username)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ErrNotPending: tài khoản không ở trạng thái chờ duyệt.
+var ErrNotPending = errors.New("tài khoản không ở trạng thái chờ duyệt")
+
+// ApproveUser duyệt tài khoản chờ duyệt: chuyển sang active và thêm vào #general.
+func (s *Store) ApproveUser(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET status = ? WHERE id = ? AND status = ?`,
+		protocol.StatusActive, id, protocol.StatusPending)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Đọc qua tx: DB chỉ có 1 kết nối, gọi s.db ở đây sẽ treo.
+		var st string
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM users WHERE id = ?`, id).Scan(&st); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return ErrNotPending
+	}
+	if err := joinGeneral(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteUser: tài khoản chờ duyệt bị xoá hẳn (từ chối); tài khoản khác bị vô hiệu
+// hoá (giữ lại để tin nhắn cũ còn tên người gửi), hủy phiên và rời mọi kênh.
+// Trả về các kênh người đó vừa rời.
+func (s *Store) DeleteUser(ctx context.Context, id int64) (removed bool, leftChannels []int64, err error) {
+	status, err := s.UserStatus(ctx, id)
+	if err != nil {
+		return false, nil, err
+	}
+	if status == protocol.StatusPending {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		return true, nil, err
+	}
+	leftChannels, err = s.ids(ctx, `SELECT channel_id FROM channel_members m JOIN channels c ON c.id = m.channel_id
+		WHERE m.user_id = ? AND c.type = 'group'`, id)
+	if err != nil {
+		return false, nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, nil, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`UPDATE users SET status = 'disabled', is_admin = 0, reset_requested_at = NULL WHERE id = ?`,
+		`DELETE FROM sessions WHERE user_id = ?`,
+		// Rời kênh nhóm; giữ thành viên DM để người kia vẫn đọc được lịch sử.
+		`DELETE FROM channel_members WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE type = 'group')`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return false, nil, err
+		}
+	}
+	return false, leftChannels, tx.Commit()
+}
+
+func (s *Store) ids(ctx context.Context, q string, args ...any) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }
@@ -223,15 +465,15 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int6
 	return err
 }
 
-// SessionUser trả về user của phiên còn hạn.
+// SessionUser trả về user active của phiên còn hạn.
 func (s *Store) SessionUser(ctx context.Context, tokenHash string) (protocol.User, error) {
 	var u protocol.User
-	err := s.db.QueryRowContext(ctx,
-		`SELECT u.id, u.username, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id
-		 WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, time.Now().Unix()).
-		Scan(&u.ID, &u.Username, &u.DisplayName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
+	var status string
+	err := scanUser(s.db.QueryRowContext(ctx,
+		`SELECT `+userCols+` FROM sessions s JOIN users u ON u.id = s.user_id
+		 WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, time.Now().Unix()), &u, &status)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != protocol.StatusActive) {
+		return protocol.User{}, ErrNotFound
 	}
 	return u, err
 }
@@ -248,14 +490,17 @@ func (s *Store) PurgeExpiredSessions(ctx context.Context) error {
 
 // ---------- channels ----------
 
+const channelCols = `c.id, c.type, c.name, COALESCE(c.created_by, 0),
+	(SELECT COUNT(*) FROM channel_members mc WHERE mc.channel_id = c.id)`
+
 // Channels trả về các kênh mà user là thành viên.
 func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT c.id, c.type, c.name,
+		`SELECT `+channelCols+`,
 		        COALESCE((SELECT m2.user_id FROM channel_members m2
 		                  WHERE m2.channel_id = c.id AND m2.user_id != ? LIMIT 1), ?)
 		 FROM channels c JOIN channel_members m ON m.channel_id = c.id AND m.user_id = ?
-		 ORDER BY c.type DESC, c.name COLLATE NOCASE, c.id`, userID, userID, userID)
+		 ORDER BY c.type DESC, c.name != 'general', c.name COLLATE NOCASE, c.id`, userID, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +509,7 @@ func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel,
 	for rows.Next() {
 		var c protocol.Channel
 		var peer int64
-		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &peer); err != nil {
+		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount, &peer); err != nil {
 			return nil, err
 		}
 		if c.Type == protocol.ChannelDM {
@@ -275,15 +520,27 @@ func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel,
 	return out, rows.Err()
 }
 
-// CreateGroupChannel tạo kênh nhóm và thêm toàn bộ người dùng hiện có.
-func (s *Store) CreateGroupChannel(ctx context.Context, name string) (protocol.Channel, error) {
+// Channel trả về thông tin một kênh (PeerID không được điền).
+func (s *Store) Channel(ctx context.Context, id int64) (protocol.Channel, error) {
+	var c protocol.Channel
+	err := s.db.QueryRowContext(ctx, `SELECT `+channelCols+` FROM channels c WHERE c.id = ?`, id).
+		Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	return c, err
+}
+
+// CreateGroupChannel tạo kênh nhóm gồm người tạo và các thành viên được chọn
+// (chỉ thêm tài khoản active; id không hợp lệ bị bỏ qua).
+func (s *Store) CreateGroupChannel(ctx context.Context, name string, creatorID int64, memberIDs []int64) (protocol.Channel, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return protocol.Channel{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO channels(type, name, created_at) VALUES ('group', ?, ?)`,
-		name, time.Now().Unix())
+	res, err := tx.ExecContext(ctx, `INSERT INTO channels(type, name, created_at, created_by) VALUES ('group', ?, ?, ?)`,
+		name, time.Now().Unix(), creatorID)
 	if err != nil {
 		if isUnique(err) {
 			return protocol.Channel{}, ErrExists
@@ -291,10 +548,68 @@ func (s *Store) CreateGroupChannel(ctx context.Context, name string) (protocol.C
 		return protocol.Channel{}, err
 	}
 	id, _ := res.LastInsertId()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO channel_members(channel_id, user_id) SELECT ?, id FROM users`, id); err != nil {
+	if err := addMembers(ctx, tx, id, append([]int64{creatorID}, memberIDs...)); err != nil {
 		return protocol.Channel{}, err
 	}
-	return protocol.Channel{ID: id, Type: protocol.ChannelGroup, Name: name}, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return protocol.Channel{}, err
+	}
+	return s.Channel(ctx, id)
+}
+
+func addMembers(ctx context.Context, tx *sql.Tx, channelID int64, userIDs []int64) error {
+	for _, uid := range userIDs {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO channel_members(channel_id, user_id)
+			 SELECT ?, id FROM users WHERE id = ? AND status = ?`, channelID, uid, protocol.StatusActive); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AddMembers thêm người vào kênh nhóm; trả về những người thực sự vừa được thêm.
+func (s *Store) AddMembers(ctx context.Context, channelID int64, userIDs []int64) ([]int64, error) {
+	before, err := s.ChannelMembers(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := addMembers(ctx, tx, channelID, userIDs); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	after, err := s.ChannelMembers(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	had := make(map[int64]bool, len(before))
+	for _, id := range before {
+		had[id] = true
+	}
+	added := []int64{}
+	for _, id := range after {
+		if !had[id] {
+			added = append(added, id)
+		}
+	}
+	return added, nil
+}
+
+// RemoveMember bỏ một người khỏi kênh; false nếu người đó không thuộc kênh.
+func (s *Store) RemoveMember(ctx context.Context, channelID, userID int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?`, channelID, userID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func dmKey(a, b int64) string {

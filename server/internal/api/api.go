@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -35,27 +36,49 @@ type Server struct {
 	Hub       *hub.Hub
 	UploadDir string
 	MaxUpload int64
+
+	limitOnce sync.Once
+	limiter   *rateLimiter // cho đăng nhập, đăng ký, quên mật khẩu
 }
 
 // Handler trả về http.Handler chứa toàn bộ route.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.limitOnce.Do(func() { s.limiter = newRateLimiter(20, time.Minute) })
+	// protect: cần đăng nhập. chat: cần đăng nhập và không còn dùng mật khẩu tạm.
+	// admin: chỉ quản trị.
 	protect := s.Auth.Middleware
+	chat := func(h http.HandlerFunc) http.Handler { return protect(requirePasswordOK(h)) }
+	admin := func(h http.HandlerFunc) http.Handler { return protect(auth.RequireAdmin(requirePasswordOK(h))) }
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/login", s.limiter.wrap(s.login))
+	mux.HandleFunc("POST /api/register", s.limiter.wrap(s.register))
+	mux.HandleFunc("POST /api/password-reset", s.limiter.wrap(s.passwordReset))
 	mux.Handle("POST /api/logout", protect(http.HandlerFunc(s.logout)))
 	mux.Handle("GET /api/me", protect(http.HandlerFunc(s.me)))
-	mux.Handle("GET /api/users", protect(http.HandlerFunc(s.users)))
-	mux.Handle("GET /api/channels", protect(http.HandlerFunc(s.channels)))
-	mux.Handle("POST /api/channels", protect(http.HandlerFunc(s.createChannel)))
-	mux.Handle("POST /api/dm/{userId}", protect(http.HandlerFunc(s.openDM)))
-	mux.Handle("GET /api/channels/{id}/messages", protect(http.HandlerFunc(s.messages)))
-	mux.Handle("POST /api/files", protect(http.HandlerFunc(s.upload)))
-	mux.Handle("GET /api/files/{id}", protect(http.HandlerFunc(s.download)))
-	mux.Handle("GET /ws", protect(http.HandlerFunc(s.ws)))
+	mux.Handle("POST /api/me/password", protect(http.HandlerFunc(s.changePassword)))
+
+	mux.Handle("GET /api/users", chat(s.users))
+	mux.Handle("GET /api/channels", chat(s.channels))
+	mux.Handle("POST /api/channels", chat(s.createChannel))
+	mux.Handle("GET /api/channels/{id}/members", chat(s.listMembers))
+	mux.Handle("POST /api/channels/{id}/members", chat(s.addMembers))
+	mux.Handle("DELETE /api/channels/{id}/members/{userId}", chat(s.removeMember))
+	mux.Handle("POST /api/dm/{userId}", chat(s.openDM))
+	mux.Handle("GET /api/channels/{id}/messages", chat(s.messages))
+	mux.Handle("POST /api/files", chat(s.upload))
+	mux.Handle("GET /api/files/{id}", chat(s.download))
+	mux.Handle("GET /ws", chat(s.ws))
+
+	mux.Handle("GET /api/admin/users", admin(s.adminUsers))
+	mux.Handle("GET /api/admin/pending", admin(s.adminPending))
+	mux.Handle("POST /api/admin/users", admin(s.adminCreateUser))
+	mux.Handle("POST /api/admin/users/{id}/approve", admin(s.adminApprove))
+	mux.Handle("POST /api/admin/users/{id}/password", admin(s.adminSetPassword))
+	mux.Handle("DELETE /api/admin/users/{id}", admin(s.adminDeleteUser))
 	return logRequests(mux)
 }
 
@@ -128,6 +151,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	if errors.Is(err, auth.ErrPending) || errors.Is(err, auth.ErrDisabled) {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -188,20 +215,36 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(req.Name), "#")))
 	if !validChannelName(name) {
-		writeErr(w, http.StatusBadRequest, "tên kênh 1–40 ký tự, không chứa khoảng trắng, #, /")
+		writeErr(w, http.StatusBadRequest, "tên nhóm 1–40 ký tự, không chứa khoảng trắng, #, /")
 		return
 	}
-	ch, err := s.Store.CreateGroupChannel(r.Context(), name)
+	if len(req.MemberIDs) > 500 {
+		writeErr(w, http.StatusBadRequest, "quá nhiều thành viên")
+		return
+	}
+	me := auth.UserFrom(r.Context())
+	ch, err := s.Store.CreateGroupChannel(r.Context(), name, me.ID, req.MemberIDs)
 	if errors.Is(err, store.ErrExists) {
-		writeErr(w, http.StatusConflict, "kênh đã tồn tại")
+		writeErr(w, http.StatusConflict, "đã có nhóm tên này")
 		return
 	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	// Kênh nhóm gồm mọi người dùng → báo cho tất cả.
-	s.Hub.Broadcast(protocol.EvChannelNew, ch)
+	// Báo các thành viên khác có nhóm mới.
+	members, err := s.Store.ChannelMembers(r.Context(), ch.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	others := members[:0:0]
+	for _, id := range members {
+		if id != me.ID {
+			others = append(others, id)
+		}
+	}
+	s.Hub.SendTo(others, protocol.EvChannelNew, ch)
 	writeJSON(w, http.StatusCreated, ch)
 }
 
@@ -212,7 +255,7 @@ func (s *Server) openDM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "userId không hợp lệ")
 		return
 	}
-	if _, err := s.Store.User(r.Context(), peerID); errors.Is(err, store.ErrNotFound) {
+	if st, err := s.Store.UserStatus(r.Context(), peerID); errors.Is(err, store.ErrNotFound) || (err == nil && st != protocol.StatusActive) {
 		writeErr(w, http.StatusNotFound, "không tìm thấy người dùng")
 		return
 	} else if err != nil {

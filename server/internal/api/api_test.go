@@ -39,7 +39,8 @@ func setup(t *testing.T, maxUpload int64) *env {
 	t.Cleanup(func() { st.Close() })
 	for _, u := range []string{"an", "binh", "chi"} {
 		h, _ := auth.HashPassword("password-" + u)
-		if _, err := st.CreateUser(context.Background(), u, strings.ToUpper(u), h); err != nil {
+		// "an" là quản trị; binh, chi là nhân viên.
+		if _, err := st.CreateUser(context.Background(), u, strings.ToUpper(u), h, protocol.StatusActive, u == "an"); err != nil {
 			t.Fatal(err)
 		}
 	}

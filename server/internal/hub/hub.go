@@ -103,6 +103,16 @@ func (h *Hub) Broadcast(typ string, v any) {
 	}
 }
 
+// Disconnect đóng mọi kết nối của user (tài khoản bị vô hiệu hoá hoặc bị đặt
+// lại mật khẩu). Client nhận lỗi xác thực khi kết nối lại và về màn hình đăng nhập.
+func (h *Hub) Disconnect(userID int64, reason string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.conns[userID] {
+		go c.ws.Close(websocket.StatusPolicyViolation, reason)
+	}
+}
+
 func (c *Conn) enqueue(b []byte) {
 	select {
 	case c.send <- b:

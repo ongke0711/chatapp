@@ -1,12 +1,16 @@
 // chat-server: máy chủ chat nội bộ.
 //
 //	chat-server [serve] [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f]
-//	chat-server useradd -u <username> -p <mật khẩu> [-name "Tên hiển thị"] [-data ./data]
-//	chat-server passwd  -u <username> -p <mật khẩu mới> [-data ./data]
+//	chat-server useradd  -u <username> -p <mật khẩu> [-name "Tên hiển thị"] [-admin] [-data ./data]
+//	chat-server passwd   -u <username> -p <mật khẩu mới> [-data ./data]
+//	chat-server setadmin -u <username> [-off] [-data ./data]
+//	chat-server import   -csv nhan-vien.csv [-data ./data]   (cột: username,tên hiển thị,mật khẩu)
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/csv"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,8 +44,12 @@ func main() {
 		err = userAdd(args)
 	case "passwd":
 		err = passwd(args)
+	case "setadmin":
+		err = setAdmin(args)
+	case "import":
+		err = importCSV(args)
 	default:
-		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd)", cmd)
+		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd | setadmin | import)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lỗi:", err)
@@ -75,8 +83,15 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(users) == 0 {
-		slog.Warn("chưa có người dùng nào. Tạo tài khoản bằng: chat-server useradd -u admin -p <mật khẩu> -name \"Quản trị\"")
+	admins, err := st.CountAdmins(context.Background())
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(users) == 0:
+		slog.Warn("chưa có người dùng nào. Tạo tài khoản quản trị bằng: chat-server useradd -u admin -p <mật khẩu> -name \"Quản trị\" -admin")
+	case admins == 0:
+		slog.Warn("chưa có tài khoản quản trị nào. Cấp quyền bằng: chat-server setadmin -u <username>")
 	}
 
 	uploadDir := filepath.Join(*dataDir, "uploads")
@@ -143,63 +158,158 @@ func serve(args []string) error {
 	return nil
 }
 
-func userFlags(name string, args []string) (dataDir, username, password, display string) {
+type userOpts struct {
+	dataDir, username, password, display string
+	admin, off                           bool
+	csv                                  string
+}
+
+func userFlags(name string, args []string) userOpts {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	d := fs.String("data", "./data", "thư mục dữ liệu")
 	u := fs.String("u", "", "tên đăng nhập")
 	p := fs.String("p", "", "mật khẩu (tối thiểu 8 ký tự)")
 	n := fs.String("name", "", "tên hiển thị (useradd)")
+	a := fs.Bool("admin", false, "cấp quyền quản trị (useradd)")
+	off := fs.Bool("off", false, "bỏ quyền quản trị (setadmin)")
+	c := fs.String("csv", "", "file CSV danh sách nhân viên (import)")
 	fs.Parse(args)
-	return *d, strings.TrimSpace(*u), *p, strings.TrimSpace(*n)
+	return userOpts{dataDir: *d, username: strings.ToLower(strings.TrimSpace(*u)), password: *p,
+		display: strings.TrimSpace(*n), admin: *a, off: *off, csv: *c}
 }
 
-func checkPassword(pw string) error {
-	if len([]rune(pw)) < 8 {
-		return errors.New("mật khẩu phải có ít nhất 8 ký tự")
-	}
-	return nil
-}
-
-func userAdd(args []string) error {
-	dataDir, username, password, display := userFlags("useradd", args)
+// addUser tạo một tài khoản active; trả lỗi dễ hiểu cho người dùng.
+func addUser(st *store.Store, username, password, display string, admin bool) (protocol.User, error) {
 	if username == "" {
-		return errors.New("thiếu -u <username>")
+		return protocol.User{}, errors.New("thiếu tên đăng nhập")
 	}
-	if err := checkPassword(password); err != nil {
-		return err
+	if err := auth.CheckPassword(password); err != nil {
+		return protocol.User{}, err
 	}
 	if display == "" {
 		display = username
 	}
-	st, err := openStore(dataDir)
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return protocol.User{}, err
+	}
+	u, err := st.CreateUser(context.Background(), username, display, hash, protocol.StatusActive, admin)
+	if errors.Is(err, store.ErrExists) {
+		return u, fmt.Errorf("username %q đã tồn tại", username)
+	}
+	return u, err
+}
+
+func userAdd(args []string) error {
+	o := userFlags("useradd", args)
+	if o.username == "" {
+		return errors.New("thiếu -u <username>")
+	}
+	st, err := openStore(o.dataDir)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	hash, err := auth.HashPassword(password)
+	u, err := addUser(st, o.username, o.password, o.display, o.admin)
 	if err != nil {
 		return err
 	}
-	u, err := st.CreateUser(context.Background(), username, display, hash)
-	if errors.Is(err, store.ErrExists) {
-		return fmt.Errorf("username %q đã tồn tại", username)
+	role := ""
+	if u.IsAdmin {
+		role = ", quản trị"
 	}
+	fmt.Printf("Đã tạo người dùng #%d %s (%s%s)\n", u.ID, u.Username, u.DisplayName, role)
+	return nil
+}
+
+func setAdmin(args []string) error {
+	o := userFlags("setadmin", args)
+	if o.username == "" {
+		return errors.New("thiếu -u <username>")
+	}
+	st, err := openStore(o.dataDir)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Đã tạo người dùng #%d %s (%s)\n", u.ID, u.Username, u.DisplayName)
+	defer st.Close()
+	if err := st.SetAdmin(context.Background(), o.username, !o.off); errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("không tìm thấy username %q", o.username)
+	} else if err != nil {
+		return err
+	}
+	if o.off {
+		fmt.Printf("Đã bỏ quyền quản trị của %s.\n", o.username)
+	} else {
+		fmt.Printf("%s giờ là quản trị (đăng nhập lại để thấy menu Quản trị).\n", o.username)
+	}
+	return nil
+}
+
+// importCSV tạo hàng loạt tài khoản từ file CSV (UTF-8, có thể có BOM).
+// Dòng đầu được bỏ qua nếu ô đầu tiên là "username" (dòng tiêu đề).
+func importCSV(args []string) error {
+	o := userFlags("import", args)
+	if o.csv == "" {
+		return errors.New("thiếu -csv <file>")
+	}
+	f, err := os.Open(o.csv)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	br := bufio.NewReader(f)
+	if b, _ := br.Peek(3); string(b) == "\xef\xbb\xbf" {
+		br.Discard(3)
+	}
+	r := csv.NewReader(br)
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	rows, err := r.ReadAll()
+	if err != nil {
+		return fmt.Errorf("đọc CSV: %w", err)
+	}
+	st, err := openStore(o.dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	created, failed := 0, 0
+	for i, row := range rows {
+		if len(row) == 0 || (len(row) == 1 && strings.TrimSpace(row[0]) == "") {
+			continue
+		}
+		if i == 0 && strings.EqualFold(strings.TrimSpace(row[0]), "username") {
+			continue // dòng tiêu đề
+		}
+		if len(row) < 3 {
+			fmt.Printf("  dòng %d: cần 3 cột username,tên hiển thị,mật khẩu\n", i+1)
+			failed++
+			continue
+		}
+		username := strings.ToLower(strings.TrimSpace(row[0]))
+		u, err := addUser(st, username, strings.TrimSpace(row[2]), strings.TrimSpace(row[1]), false)
+		if err != nil {
+			fmt.Printf("  dòng %d (%s): %v\n", i+1, username, err)
+			failed++
+			continue
+		}
+		fmt.Printf("  đã tạo #%d %s (%s)\n", u.ID, u.Username, u.DisplayName)
+		created++
+	}
+	fmt.Printf("Xong: tạo %d tài khoản, %d dòng lỗi.\n", created, failed)
 	return nil
 }
 
 func passwd(args []string) error {
-	dataDir, username, password, _ := userFlags("passwd", args)
+	o := userFlags("passwd", args)
+	username, password := o.username, o.password
 	if username == "" {
 		return errors.New("thiếu -u <username>")
 	}
-	if err := checkPassword(password); err != nil {
+	if err := auth.CheckPassword(password); err != nil {
 		return err
 	}
-	st, err := openStore(dataDir)
+	st, err := openStore(o.dataDir)
 	if err != nil {
 		return err
 	}
