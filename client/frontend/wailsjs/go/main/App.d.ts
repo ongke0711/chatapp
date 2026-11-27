@@ -3,6 +3,8 @@
 import {protocol} from '../models';
 import {main} from '../models';
 
+export function ConnStatus():Promise<string>;
+
 export function CreateChannel(arg1:string):Promise<protocol.Channel>;
 
 export function DownloadAttachment(arg1:number,arg2:string):Promise<string>;

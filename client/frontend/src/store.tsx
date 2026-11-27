@@ -139,8 +139,10 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
   };
 
   useEffect(() => {
+    let gotEvent = false;
     const offs = [
       events.onConnStatus((status) => {
+        gotEvent = true;
         dispatch({ type: 'conn', status });
         if (status === 'online') reload();
       }),
@@ -164,6 +166,12 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
       }),
     ];
     reload();
+    // Sự kiện conn:status đầu tiên có thể đã phát trước khi đăng ký ở trên
+    // (kết nối tới server cục bộ rất nhanh) -> hỏi trạng thái hiện tại.
+    // Bỏ qua kết quả nếu trong lúc chờ đã có sự kiện mới hơn.
+    api.connStatus()
+      .then((status) => { if (status && !gotEvent) dispatch({ type: 'conn', status }); })
+      .catch(() => {});
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

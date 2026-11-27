@@ -18,6 +18,7 @@ export const api = {
   getSettings: () => call<Settings>(Go.GetSettings()),
   login: (server: string, user: string, pass: string) => call<User>(Go.Login(server, user, pass)),
   restoreSession: () => call<User | null>(Go.RestoreSession()),
+  connStatus: () => call<ConnStatus | ''>(Go.ConnStatus()),
   logout: () => call<void>(Go.Logout()),
   listUsers: () => call<User[]>(Go.ListUsers()),
   listChannels: () => call<Channel[]>(Go.ListChannels()),

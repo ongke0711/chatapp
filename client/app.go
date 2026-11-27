@@ -46,6 +46,10 @@ type App struct {
 	client   *chatnet.Client
 	stopWS   context.CancelFunc
 	notifyOK bool
+	// connStatus là trạng thái realtime mới nhất của phiên hiện tại. Frontend hỏi
+	// qua ConnStatus() khi vừa mount, vì sự kiện conn:status đầu tiên có thể đã
+	// phát trước khi frontend kịp đăng ký nghe (nhất là khi server ở 127.0.0.1).
+	connStatus string
 }
 
 func NewApp() *App { return &App{} }
@@ -186,11 +190,20 @@ func (a *App) startSession(c *chatnet.Client) {
 	}
 	a.client = c
 	a.stopWS = cancel
+	a.connStatus = chatnet.StatusConnecting
 	a.mu.Unlock()
 
 	go func() {
 		err := c.Run(ctx, a.forwardEvent, func(status string) {
-			runtime.EventsEmit(a.ctx, evConnStatus, status)
+			a.mu.Lock()
+			current := a.client == c
+			if current {
+				a.connStatus = status
+			}
+			a.mu.Unlock()
+			if current { // bỏ qua trạng thái của phiên cũ đã bị thay thế
+				runtime.EventsEmit(a.ctx, evConnStatus, status)
+			}
 		})
 		if errors.Is(err, chatnet.ErrUnauthorized) {
 			a.clearToken()
@@ -219,6 +232,17 @@ func (a *App) forwardEvent(env protocol.Envelope) {
 		return
 	}
 	runtime.EventsEmit(a.ctx, name, data)
+}
+
+// ConnStatus trả về trạng thái realtime hiện tại: "connecting", "online",
+// "offline", hoặc "" khi chưa đăng nhập.
+func (a *App) ConnStatus() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client == nil {
+		return ""
+	}
+	return a.connStatus
 }
 
 func (a *App) clearToken() {
