@@ -35,6 +35,10 @@ const (
 	evAuthExpired  = "auth:expired"
 	evUploadProg   = "upload:progress"
 	evFilesDropped = "files:dropped"
+
+	evChannelRemoved = "channel:removed"
+	evChannelMembers = "channel:members"
+	evAdminPending   = "admin:pending"
 )
 
 // App chứa trạng thái phía Go; các method public được bind cho frontend.
@@ -152,7 +156,7 @@ func (a *App) Login(serverURL, username, password string) (protocol.User, error)
 	if err := config.Save(cfg); err != nil {
 		log.Println("lưu cấu hình:", err)
 	}
-	a.startSession(c)
+	a.beginSession(c, lr.User)
 	return lr.User, nil
 }
 
@@ -178,8 +182,25 @@ func (a *App) RestoreSession() (*protocol.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.startSession(c)
+	a.beginSession(c, u)
 	return &u, nil
+}
+
+// beginSession dùng client cho các lệnh REST. Nếu người dùng đang dùng mật khẩu
+// tạm thì chưa mở WebSocket (server từ chối cho tới khi đổi mật khẩu).
+func (a *App) beginSession(c *chatnet.Client, u protocol.User) {
+	if !u.MustChangePassword {
+		a.startSession(c)
+		return
+	}
+	a.mu.Lock()
+	if a.stopWS != nil {
+		a.stopWS()
+		a.stopWS = nil
+	}
+	a.client = c
+	a.connStatus = chatnet.StatusOffline
+	a.mu.Unlock()
 }
 
 func (a *App) startSession(c *chatnet.Client) {
@@ -224,6 +245,12 @@ func (a *App) forwardEvent(env protocol.Envelope) {
 		name = evChannelNew
 	case protocol.EvError:
 		name = evServerError
+	case protocol.EvChannelRemoved:
+		name = evChannelRemoved
+	case protocol.EvChannelMembers:
+		name = evChannelMembers
+	case protocol.EvAdminPending:
+		name = evAdminPending
 	default:
 		return
 	}
@@ -295,14 +322,168 @@ func (a *App) ListChannels() ([]protocol.Channel, error) {
 	return c.Channels(ctx)
 }
 
-func (a *App) CreateChannel(name string) (protocol.Channel, error) {
+func (a *App) CreateChannel(name string, memberIDs []int64) (protocol.Channel, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.Channel, error) {
+		return c.CreateChannel(ctx, name, memberIDs)
+	})
+}
+
+// withClient gọi f với client hiện tại và timeout chuẩn.
+func withClient[T any](a *App, f func(context.Context, *chatnet.Client) (T, error)) (T, error) {
 	c, err := a.currentClient()
 	if err != nil {
-		return protocol.Channel{}, err
+		var zero T
+		return zero, err
 	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	return c.CreateChannel(ctx, name)
+	return f(ctx, c)
+}
+
+func (a *App) withClientErr(f func(context.Context, *chatnet.Client) error) error {
+	_, err := withClient(a, func(ctx context.Context, c *chatnet.Client) (struct{}, error) {
+		return struct{}{}, f(ctx, c)
+	})
+	return err
+}
+
+// ---------- máy chủ, đăng ký, mật khẩu ----------
+
+// publicClient tạo client chưa đăng nhập tới serverURL (đăng ký, quên mật khẩu, kiểm tra).
+func (a *App) publicClient(serverURL string) (*chatnet.Client, error) {
+	a.mu.Lock()
+	caFile := a.cfg.CAFile
+	a.mu.Unlock()
+	return chatnet.New(serverURL, caFile, "")
+}
+
+// CheckServer kiểm tra địa chỉ máy chủ có kết nối được không.
+func (a *App) CheckServer(serverURL string) error {
+	c, err := a.publicClient(serverURL)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	return c.Health(ctx)
+}
+
+// SaveServerURL kiểm tra rồi lưu địa chỉ máy chủ mặc định; trả về địa chỉ đã chuẩn hoá.
+func (a *App) SaveServerURL(serverURL string) (string, error) {
+	c, err := a.publicClient(serverURL)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	if err := c.Health(ctx); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	if a.cfg.ServerURL != c.BaseURL() {
+		a.cfg.Token = "" // đổi máy chủ: phiên cũ không còn giá trị
+	}
+	a.cfg.ServerURL = c.BaseURL()
+	cfg := a.cfg
+	a.mu.Unlock()
+	return c.BaseURL(), config.Save(cfg)
+}
+
+func (a *App) Register(serverURL, username, displayName, password string) error {
+	c, err := a.publicClient(serverURL)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	return c.Register(ctx, protocol.RegisterRequest{
+		Username: strings.TrimSpace(username), DisplayName: displayName, Password: password})
+}
+
+func (a *App) RequestPasswordReset(serverURL, username string) error {
+	c, err := a.publicClient(serverURL)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	return c.RequestPasswordReset(ctx, strings.TrimSpace(username))
+}
+
+// ChangePassword đổi mật khẩu của mình. Nếu đang dùng mật khẩu tạm thì sau khi
+// đổi xong mới mở kết nối realtime.
+func (a *App) ChangePassword(oldPassword, newPassword string) (protocol.User, error) {
+	c, err := a.currentClient()
+	if err != nil {
+		return protocol.User{}, err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	u, err := c.ChangePassword(ctx, oldPassword, newPassword)
+	if err != nil {
+		return u, err
+	}
+	a.mu.Lock()
+	needWS := a.stopWS == nil
+	a.mu.Unlock()
+	if needWS {
+		a.startSession(c)
+	}
+	return u, nil
+}
+
+// ---------- thành viên nhóm ----------
+
+func (a *App) ListMembers(channelID int64) ([]int64, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) ([]int64, error) {
+		return c.Members(ctx, channelID)
+	})
+}
+
+func (a *App) AddMembers(channelID int64, userIDs []int64) (protocol.Channel, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.Channel, error) {
+		return c.AddMembers(ctx, channelID, userIDs)
+	})
+}
+
+// RemoveMember bớt một người khỏi nhóm (truyền id của mình để rời nhóm).
+func (a *App) RemoveMember(channelID, userID int64) error {
+	return a.withClientErr(func(ctx context.Context, c *chatnet.Client) error {
+		return c.RemoveMember(ctx, channelID, userID)
+	})
+}
+
+// ---------- quản trị ----------
+
+func (a *App) AdminUsers() ([]protocol.AdminUser, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) ([]protocol.AdminUser, error) {
+		return c.AdminUsers(ctx)
+	})
+}
+
+func (a *App) AdminPending() (protocol.AdminPending, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.AdminPending, error) {
+		return c.AdminPending(ctx)
+	})
+}
+
+func (a *App) AdminCreateUser(username, displayName, password string, isAdmin bool) (protocol.User, error) {
+	return withClient(a, func(ctx context.Context, c *chatnet.Client) (protocol.User, error) {
+		return c.AdminCreateUser(ctx, protocol.AdminCreateUserRequest{
+			Username: strings.TrimSpace(username), DisplayName: displayName, Password: password, IsAdmin: isAdmin})
+	})
+}
+
+func (a *App) ApproveUser(id int64) error {
+	return a.withClientErr(func(ctx context.Context, c *chatnet.Client) error { return c.ApproveUser(ctx, id) })
+}
+
+func (a *App) AdminSetPassword(id int64, password string) error {
+	return a.withClientErr(func(ctx context.Context, c *chatnet.Client) error { return c.AdminSetPassword(ctx, id, password) })
+}
+
+func (a *App) DeleteUser(id int64) error {
+	return a.withClientErr(func(ctx context.Context, c *chatnet.Client) error { return c.DeleteUser(ctx, id) })
 }
 
 func (a *App) OpenDM(userID int64) (protocol.Channel, error) {

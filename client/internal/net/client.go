@@ -184,9 +184,83 @@ func (c *Client) Channels(ctx context.Context) ([]protocol.Channel, error) {
 	return out, c.doJSON(ctx, "GET", "/api/channels", nil, &out)
 }
 
-func (c *Client) CreateChannel(ctx context.Context, name string) (protocol.Channel, error) {
+func (c *Client) CreateChannel(ctx context.Context, name string, memberIDs []int64) (protocol.Channel, error) {
 	var ch protocol.Channel
-	return ch, c.doJSON(ctx, "POST", "/api/channels", protocol.CreateChannelRequest{Name: name}, &ch)
+	return ch, c.doJSON(ctx, "POST", "/api/channels", protocol.CreateChannelRequest{Name: name, MemberIDs: memberIDs}, &ch)
+}
+
+// Health kiểm tra địa chỉ có đúng là chat-server đang chạy không.
+func (c *Client) Health(ctx context.Context) error {
+	var out map[string]string
+	if err := c.doJSON(ctx, "GET", "/api/health", nil, &out); err != nil {
+		return err
+	}
+	if out["status"] != "ok" {
+		return errors.New("địa chỉ này không phải máy chủ chat")
+	}
+	return nil
+}
+
+// ---------- tài khoản ----------
+
+func (c *Client) Register(ctx context.Context, req protocol.RegisterRequest) error {
+	return c.doJSON(ctx, "POST", "/api/register", req, nil)
+}
+
+func (c *Client) RequestPasswordReset(ctx context.Context, username string) error {
+	return c.doJSON(ctx, "POST", "/api/password-reset", protocol.PasswordResetRequest{Username: username}, nil)
+}
+
+func (c *Client) ChangePassword(ctx context.Context, oldPw, newPw string) (protocol.User, error) {
+	var u protocol.User
+	return u, c.doJSON(ctx, "POST", "/api/me/password",
+		protocol.ChangePasswordRequest{OldPassword: oldPw, NewPassword: newPw}, &u)
+}
+
+// ---------- thành viên nhóm ----------
+
+func (c *Client) Members(ctx context.Context, channelID int64) ([]int64, error) {
+	var out protocol.MembersRequest
+	return out.UserIDs, c.doJSON(ctx, "GET", fmt.Sprintf("/api/channels/%d/members", channelID), nil, &out)
+}
+
+func (c *Client) AddMembers(ctx context.Context, channelID int64, userIDs []int64) (protocol.Channel, error) {
+	var ch protocol.Channel
+	return ch, c.doJSON(ctx, "POST", fmt.Sprintf("/api/channels/%d/members", channelID),
+		protocol.MembersRequest{UserIDs: userIDs}, &ch)
+}
+
+func (c *Client) RemoveMember(ctx context.Context, channelID, userID int64) error {
+	return c.doJSON(ctx, "DELETE", fmt.Sprintf("/api/channels/%d/members/%d", channelID, userID), nil, nil)
+}
+
+// ---------- quản trị ----------
+
+func (c *Client) AdminUsers(ctx context.Context) ([]protocol.AdminUser, error) {
+	var out []protocol.AdminUser
+	return out, c.doJSON(ctx, "GET", "/api/admin/users", nil, &out)
+}
+
+func (c *Client) AdminPending(ctx context.Context) (protocol.AdminPending, error) {
+	var out protocol.AdminPending
+	return out, c.doJSON(ctx, "GET", "/api/admin/pending", nil, &out)
+}
+
+func (c *Client) AdminCreateUser(ctx context.Context, req protocol.AdminCreateUserRequest) (protocol.User, error) {
+	var u protocol.User
+	return u, c.doJSON(ctx, "POST", "/api/admin/users", req, &u)
+}
+
+func (c *Client) ApproveUser(ctx context.Context, id int64) error {
+	return c.doJSON(ctx, "POST", fmt.Sprintf("/api/admin/users/%d/approve", id), nil, nil)
+}
+
+func (c *Client) AdminSetPassword(ctx context.Context, id int64, password string) error {
+	return c.doJSON(ctx, "POST", fmt.Sprintf("/api/admin/users/%d/password", id), protocol.SetPasswordRequest{Password: password}, nil)
+}
+
+func (c *Client) DeleteUser(ctx context.Context, id int64) error {
+	return c.doJSON(ctx, "DELETE", fmt.Sprintf("/api/admin/users/%d", id), nil, nil)
 }
 
 func (c *Client) OpenDM(ctx context.Context, userID int64) (protocol.Channel, error) {

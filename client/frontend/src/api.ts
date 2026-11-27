@@ -22,7 +22,7 @@ export const api = {
   logout: () => call<void>(Go.Logout()),
   listUsers: () => call<User[]>(Go.ListUsers()),
   listChannels: () => call<Channel[]>(Go.ListChannels()),
-  createChannel: (name: string) => call<Channel>(Go.CreateChannel(name)),
+  createChannel: (name: string, memberIds: number[] = []) => call<Channel>(Go.CreateChannel(name, memberIds)),
   openDM: (userId: number) => call<Channel>(Go.OpenDM(userId)),
   history: (channelId: number, before = 0) => call<Message[]>(Go.History(channelId, before)),
   sendMessage: (channelId: number, text: string, attachmentIds: number[], clientRef = '') =>

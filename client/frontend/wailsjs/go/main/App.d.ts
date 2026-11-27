@@ -3,9 +3,27 @@
 import {protocol} from '../models';
 import {main} from '../models';
 
+export function AddMembers(arg1:number,arg2:Array<number>):Promise<protocol.Channel>;
+
+export function AdminCreateUser(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<protocol.User>;
+
+export function AdminPending():Promise<protocol.AdminPending>;
+
+export function AdminSetPassword(arg1:number,arg2:string):Promise<void>;
+
+export function AdminUsers():Promise<Array<protocol.AdminUser>>;
+
+export function ApproveUser(arg1:number):Promise<void>;
+
+export function ChangePassword(arg1:string,arg2:string):Promise<protocol.User>;
+
+export function CheckServer(arg1:string):Promise<void>;
+
 export function ConnStatus():Promise<string>;
 
-export function CreateChannel(arg1:string):Promise<protocol.Channel>;
+export function CreateChannel(arg1:string,arg2:Array<number>):Promise<protocol.Channel>;
+
+export function DeleteUser(arg1:number):Promise<void>;
 
 export function DownloadAttachment(arg1:number,arg2:string):Promise<string>;
 
@@ -14,6 +32,8 @@ export function GetSettings():Promise<main.Settings>;
 export function History(arg1:number,arg2:number):Promise<Array<protocol.Message>>;
 
 export function ListChannels():Promise<Array<protocol.Channel>>;
+
+export function ListMembers(arg1:number):Promise<Array<number>>;
 
 export function ListUsers():Promise<Array<protocol.User>>;
 
@@ -27,9 +47,17 @@ export function OpenDM(arg1:number):Promise<protocol.Channel>;
 
 export function PickFiles():Promise<Array<string>>;
 
+export function Register(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function RemoveMember(arg1:number,arg2:number):Promise<void>;
+
+export function RequestPasswordReset(arg1:string,arg2:string):Promise<void>;
+
 export function RestoreSession():Promise<protocol.User>;
 
 export function RevealInFolder(arg1:string):Promise<void>;
+
+export function SaveServerURL(arg1:string):Promise<string>;
 
 export function SendMessage(arg1:number,arg2:string,arg3:Array<number>,arg4:string):Promise<void>;
 
