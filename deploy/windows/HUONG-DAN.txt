@@ -1,0 +1,15 @@
+CÀI ĐẶT MÁY CHỦ CHAT NỘI BỘ TRÊN WINDOWS
+
+1. (Tuỳ chọn) Mở nhan-vien.csv bằng Notepad, sửa danh sách nhân viên:
+   mỗi dòng: tên đăng nhập,tên hiển thị,mật khẩu  (mật khẩu ít nhất 8 ký tự).
+   Lưu lại dạng UTF-8. Xoá file này nếu không muốn tạo sẵn tài khoản;
+   nhân viên có thể tự đăng ký trong ứng dụng và quản trị duyệt.
+2. Nhấp đúp cai-dat.bat, chọn Yes khi Windows hỏi quyền quản trị.
+3. Làm theo câu hỏi: cổng (Enter = 8443), tên và mật khẩu quản trị.
+4. Cuối cùng màn hình hiện địa chỉ, ví dụ http://192.168.1.25:8443.
+   Trên máy nhân viên: mở ứng dụng Chat nội bộ, bấm nút Cài đặt (bánh răng)
+   ở màn hình đăng nhập và nhập địa chỉ này.
+
+Máy chủ tự chạy mỗi khi bật máy. Dữ liệu ở C:\ChatServer\data (nên sao lưu).
+Cài lại (bản mới) bằng cách chạy cai-dat.bat lần nữa: dữ liệu được giữ nguyên.
+Gỡ cài đặt: chạy go-cai-dat.bat.

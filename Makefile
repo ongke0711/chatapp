@@ -7,6 +7,7 @@ SERVER_URL ?=
 CLIENT_LDFLAGS := -ldflags "-X main.defaultServerURL=$(SERVER_URL)"
 
 .PHONY: all server server-linux server-linux-arm64 server-windows server-windows-arm64 server-bundle \
+	server-windows-package server-windows-arm64-package \
 	client client-mac-universal client-windows client-windows-installer \
 	client-windows-arm64 client-windows-arm64-installer dev run-server test clean
 
@@ -38,6 +39,30 @@ server-windows:
 # Windows 11 trên ARM (vd. máy ảo VMware Fusion/Parallels trên Mac chip Apple, Surface Pro X)
 server-windows-arm64:
 	cd server && CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o ../$(DIST)/chat-server-windows-arm64.exe .
+
+# Gói cài server cho Windows: giải nén rồi nhấp đúp cai-dat.bat
+# -> dist/chat-server-windows-amd64.zip, dist/chat-server-windows-arm64.zip
+server-windows-package: server-windows
+	$(call win_package,amd64)
+
+server-windows-arm64-package: server-windows-arm64
+	$(call win_package,arm64)
+
+# win_package(arch): chép exe + deploy/windows vào dist/pkg-<arch>/ (ghi đè, không xoá thư mục);
+# file văn bản đổi sang CRLF, .ps1/.csv/.txt thêm BOM UTF-8 để PowerShell 5.1, Notepad,
+# Excel đọc đúng tiếng Việt.
+define win_package
+	mkdir -p $(DIST)/pkg-$(1)/chat-server-windows-$(1)
+	cp -f $(DIST)/chat-server-windows-$(1).exe $(DIST)/pkg-$(1)/chat-server-windows-$(1)/chat-server.exe
+	for f in deploy/windows/*; do \
+		out=$(DIST)/pkg-$(1)/chat-server-windows-$(1)/$$(basename $$f); \
+		case $$f in *.ps1|*.csv|*.txt) bom=1;; *) bom=0;; esac; \
+		perl -pe 'BEGIN{binmode STDOUT; print "\xEF\xBB\xBF" if '$$bom' } s/^\xEF\xBB\xBF// if $$. == 1; s/\r?\n/\r\n/' $$f > $$out; \
+	done
+	rm -f $(DIST)/chat-server-windows-$(1).zip
+	cd $(DIST)/pkg-$(1) && COPYFILE_DISABLE=1 zip -qrX ../chat-server-windows-$(1).zip chat-server-windows-$(1)
+	@echo "Đã tạo $(DIST)/chat-server-windows-$(1).zip"
+endef
 
 run-server:
 	cd server && go run . -addr :8443 -data ./data

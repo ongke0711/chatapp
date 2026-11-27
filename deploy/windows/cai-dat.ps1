@@ -1,0 +1,184 @@
+# Cài hoặc cập nhật chat-server trên Windows (chạy qua cai-dat.bat, quyền Administrator).
+#
+#  - Chép chat-server.exe vào C:\ChatServer (dữ liệu ở C:\ChatServer\data, cài lại vẫn giữ).
+#  - Tạo tài khoản quản trị và (nếu có nhan-vien.csv cạnh file này) tài khoản nhân viên.
+#  - Mở tường lửa cho cổng chat, cho server tự chạy khi bật máy (Task Scheduler, tài khoản SYSTEM).
+#
+# File này phải lưu dạng UTF-8 có BOM để Windows PowerShell 5.1 đọc đúng tiếng Việt.
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8   # đọc đúng tiếng Việt do chat-server.exe in ra
+
+$Here       = $PSScriptRoot
+$SourceExe  = Join-Path $Here 'chat-server.exe'
+$InstallDir = 'C:\ChatServer'
+$DataDir    = Join-Path $InstallDir 'data'
+$Exe        = Join-Path $InstallDir 'chat-server.exe'
+$LogFile    = Join-Path $InstallDir 'server.log'
+$TaskName   = 'ChatNoiBo-Server'
+$RuleName   = 'Chat noi bo'
+
+function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
+function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
+function Fail($text) { Write-Host ''; Write-Host "LỖI: $text" -ForegroundColor Red; exit 1 }
+
+function Ask($prompt, $default) {
+    $v = Read-Host "$prompt [$default]"
+    if ([string]::IsNullOrWhiteSpace($v)) { return $default }
+    return $v.Trim()
+}
+
+function AskYesNo($prompt, $defaultYes = $true) {
+    $hint = if ($defaultYes) { 'C/k' } else { 'c/K' }
+    $v = Read-Host "$prompt ($hint)"
+    if ([string]::IsNullOrWhiteSpace($v)) { return $defaultYes }
+    return $v.Trim().ToLower().StartsWith('c') -or $v.Trim().ToLower().StartsWith('y')
+}
+
+function AskPassword($prompt) {
+    while ($true) {
+        $a = Read-Host $prompt -AsSecureString
+        $b = Read-Host 'Nhập lại mật khẩu' -AsSecureString
+        $pa = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($a))
+        $pb = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($b))
+        if ($pa.Length -lt 8) { Say 'Mật khẩu cần ít nhất 8 ký tự, nhập lại.' Yellow; continue }
+        if ($pa -ne $pb) { Say 'Hai lần nhập không khớp, nhập lại.' Yellow; continue }
+        return $pa
+    }
+}
+
+# Chạy chat-server.exe với tham số, in kết quả; trả về $true nếu thành công.
+function RunServerCmd([string[]]$cmdArgs) {
+    # PowerShell 5.1: với 'Stop', dòng stderr của chương trình ngoài (qua 2>&1) bị ném thành lỗi.
+    $ErrorActionPreference = 'Continue'
+    $out = & $Exe @cmdArgs 2>&1
+    $ok = ($LASTEXITCODE -eq 0)
+    foreach ($line in $out) { Say "   $line" $(if ($ok) { 'Gray' } else { 'Yellow' }) }
+    return $ok
+}
+
+function StopServer {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    }
+    Get-Process -Name 'chat-server' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $Exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+
+Say ''
+Say '==============================================' White
+Say '   CÀI ĐẶT MÁY CHỦ CHAT NỘI BỘ' White
+Say '==============================================' White
+
+if (-not (Test-Path $SourceExe)) { Fail "Không thấy chat-server.exe cạnh file cài đặt ($Here)." }
+$firstInstall = -not (Test-Path (Join-Path $DataDir 'chat.db'))
+if (-not $firstInstall) { Say "Đã có dữ liệu ở $DataDir — sẽ cập nhật và giữ nguyên tài khoản, tin nhắn." Yellow }
+
+# ---------- 1. cổng ----------
+Step '1. Cổng mạng'
+$Port = Ask 'Cổng cho máy chủ chat' '8443'
+if ($Port -notmatch '^\d+$' -or [int]$Port -lt 1 -or [int]$Port -gt 65535) { Fail "Cổng không hợp lệ: $Port" }
+
+# ---------- 2. chép file ----------
+Step '2. Chép chương trình vào C:\ChatServer'
+StopServer
+New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir | Out-Null
+Copy-Item -Force $SourceExe $Exe
+Unblock-File -Path $Exe -ErrorAction SilentlyContinue
+Say "   Đã chép $Exe"
+
+# ---------- 3. tài khoản quản trị ----------
+Step '3. Tài khoản quản trị'
+$createAdmin = $true
+if (-not $firstInstall) { $createAdmin = AskYesNo 'Tạo thêm tài khoản quản trị?' $false }
+if ($createAdmin) {
+    while ($true) {
+        $adminUser = (Ask 'Tên đăng nhập quản trị (chữ thường, không dấu)' 'admin').ToLower()
+        $adminName = Ask 'Tên hiển thị' 'Quản trị'
+        $adminPass = AskPassword 'Mật khẩu quản trị (ít nhất 8 ký tự)'
+        if (RunServerCmd @('useradd', '-u', $adminUser, '-p', $adminPass, '-name', $adminName, '-admin', '-data', $DataDir)) { break }
+        if (AskYesNo "Tài khoản '$adminUser' đã có? Cấp quyền quản trị cho tài khoản đó" $true) {
+            if (RunServerCmd @('setadmin', '-u', $adminUser, '-data', $DataDir)) { break }
+        }
+        Say 'Thử lại với tên khác.' Yellow
+    }
+}
+
+# ---------- 4. nhân viên từ CSV ----------
+Step '4. Tài khoản nhân viên'
+$csv = Join-Path $Here 'nhan-vien.csv'
+if (Test-Path $csv) {
+    $rows = @(Get-Content -Path $csv -Encoding UTF8 | Where-Object { $_.Trim() -ne '' }).Count - 1
+    if ($rows -gt 0 -and (AskYesNo "Tạo $rows tài khoản từ nhan-vien.csv?" $true)) {
+        RunServerCmd @('import', '-csv', $csv, '-data', $DataDir) | Out-Null
+    } else {
+        Say '   Bỏ qua.'
+    }
+} else {
+    Say '   Không có nhan-vien.csv — nhân viên có thể tự đăng ký trong ứng dụng, quản trị duyệt.'
+}
+
+# ---------- 5. tường lửa ----------
+Step "5. Mở tường lửa cho cổng $Port"
+Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName $RuleName -Direction Inbound -Protocol TCP -LocalPort ([int]$Port) `
+    -Action Allow -Profile Any | Out-Null
+Say "   Đã tạo quy tắc '$RuleName'."
+
+# ---------- 6. tự chạy khi bật máy ----------
+Step '6. Cho máy chủ tự chạy khi bật máy'
+# cmd /c để ghi log ra file; cmd giữ nguyên dấu ngoặc ngoài cùng khi có nhiều cặp ngoặc.
+$cmdLine = "/c `"`"$Exe`" serve -addr :$Port -data `"$DataDir`" >> `"$LogFile`" 2>&1`""
+$action    = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmdLine -WorkingDirectory $InstallDir
+$trigger   = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
+    -Settings $settings -Description 'Máy chủ Chat nội bộ' -Force | Out-Null
+Start-ScheduledTask -TaskName $TaskName
+Say "   Đã tạo tác vụ '$TaskName' và khởi động máy chủ."
+
+# ---------- 7. kiểm tra ----------
+Step '7. Kiểm tra'
+$ok = $false
+for ($i = 0; $i -lt 15; $i++) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$Port/api/health"
+        if ($r.StatusCode -eq 200) { $ok = $true; break }
+    } catch { Start-Sleep -Seconds 1 }
+}
+if (-not $ok) {
+    Say "   Máy chủ chưa trả lời. Xem log: $LogFile" Yellow
+    if (Test-Path $LogFile) { Get-Content $LogFile -Tail 15 -Encoding UTF8 | ForEach-Object { Say "   $_" Yellow } }
+    Fail 'Máy chủ không khởi động được (cổng có thể đang bị chương trình khác dùng).'
+}
+Say '   Máy chủ đang chạy.' Green
+
+$ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+    Select-Object -ExpandProperty IPAddress
+$addrs = @($ips | ForEach-Object { "http://$($_):$Port" })
+
+$info = @(
+    'MÁY CHỦ CHAT NỘI BỘ'
+    "Cài lúc:        $(Get-Date -Format 'dd/MM/yyyy HH:mm')"
+    "Thư mục:        $InstallDir"
+    "Dữ liệu:        $DataDir   (sao lưu thư mục này)"
+    "Log:            $LogFile"
+    'Địa chỉ nhập vào ứng dụng (nút Cài đặt ở màn hình đăng nhập):'
+) + ($addrs | ForEach-Object { "    $_" }) + @(
+    ''
+    'Thêm tài khoản: đăng nhập ứng dụng bằng tài khoản quản trị -> Quản trị -> Tạo tài khoản.'
+    'Gỡ cài đặt: chạy go-cai-dat.bat.'
+)
+$info | Set-Content -Path (Join-Path $InstallDir 'thong-tin.txt') -Encoding UTF8
+
+Say ''
+Say '==============================================' Green
+Say '   CÀI ĐẶT XONG' Green
+Say '==============================================' Green
+Say 'Trên máy nhân viên, mở ứng dụng Chat nội bộ, bấm nút Cài đặt (bánh răng) và nhập địa chỉ:' White
+$addrs | ForEach-Object { Say "    $_" White }
+Say "Thông tin này được lưu ở $InstallDir\thong-tin.txt"

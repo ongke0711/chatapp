@@ -5,7 +5,13 @@
 - **chat-server**: viết bằng Go, build ra 1 file chạy duy nhất, dữ liệu lưu trong SQLite và thư mục `uploads/`.
 - **client desktop**: viết bằng Wails v2 (lõi Go, giao diện React + TypeScript). Bản macOS khoảng 10 MB, bản Windows khoảng 12 MB, dùng WebView có sẵn của hệ điều hành.
 
-Tính năng: đăng nhập, kênh nhóm (`#general` và các kênh tự tạo), nhắn riêng 1-1, trạng thái online, gửi và nhận file đính kèm (ảnh có xem trước; zip, Word, Excel, PowerPoint, PDF…, tối đa 100 MB mỗi file), kéo-thả file vào cửa sổ, thông báo hệ thống và số tin chưa đọc, tự kết nối lại khi rớt mạng.
+Tính năng:
+
+- **Chat:** nhóm chat có thành viên riêng (người tạo nhóm và quản trị thêm/bớt người, thành viên tự rời được; `#general` gồm mọi người), nhắn riêng 1-1, trạng thái online, số tin chưa đọc, thông báo hệ thống, tự kết nối lại khi rớt mạng.
+- **File:** ảnh (có xem trước), txt, log, md, json, csv, Word, Excel, PowerPoint, OpenDocument, PDF, zip/7z/rar; tối đa 100 MB mỗi file; kéo-thả vào cửa sổ.
+- **Tài khoản:** tự đăng ký (chờ quản trị duyệt), quên mật khẩu (gửi yêu cầu, quản trị đặt mật khẩu tạm, người dùng phải đổi khi đăng nhập), đổi mật khẩu.
+- **Quản trị:** duyệt/từ chối đăng ký, tạo tài khoản, đặt lại mật khẩu, vô hiệu hoá tài khoản (tin nhắn cũ được giữ).
+- **Giao diện:** menu xanh dương đậm, khung chat trắng; địa chỉ máy chủ ẩn sau nút Cài đặt ở màn hình đăng nhập và được nhớ cho lần sau.
 
 ## Cấu trúc
 
@@ -41,7 +47,7 @@ Trên Windows cần WebView2 Runtime. Windows 10/11 thường đã có sẵn.
 ```sh
 # 1. Tạo tài khoản rồi chạy server
 cd server
-go run . useradd -u admin -p 'MatKhau123' -name "Quản trị"
+go run . useradd -u admin -p 'MatKhau123' -name "Quản trị" -admin
 go run . useradd -u lan   -p 'MatKhau456' -name "Nguyễn Thị Lan"
 go run . -addr :8443 -data ./data
 
@@ -66,6 +72,8 @@ make client-mac-universal          # dist/ChatNoiBo-macos-universal.zip (Intel +
 make client-windows                # client/build/bin/ChatNoiBo.exe (cross-compile từ macOS/Linux)
 make client-windows-installer      # bộ cài NSIS (cần makensis)
 make server-windows-arm64          # dist/chat-server-windows-arm64.exe (Windows 11 ARM)
+make server-windows-package        # dist/chat-server-windows-amd64.zip (bộ cài .bat, xem bên dưới)
+make server-windows-arm64-package  # dist/chat-server-windows-arm64.zip
 make client-windows-arm64          # client/build/bin/ChatNoiBo-arm64.exe (Windows 11 ARM)
 make client-windows-arm64-installer # bộ cài NSIS cho Windows 11 ARM (cần makensis)
 make test
@@ -76,6 +84,8 @@ make test
 ```sh
 make client-mac-universal client-windows-installer SERVER_URL=https://chat.congty.local:8443
 ```
+
+**Cài server trên Windows (bộ cài .bat):** chép `dist/chat-server-windows-amd64.zip` (hoặc bản `arm64`) sang máy chủ, giải nén, sửa `nhan-vien.csv` nếu muốn tạo sẵn tài khoản nhân viên, rồi nhấp đúp `cai-dat.bat`. Script hỏi cổng và tài khoản quản trị, chép chương trình vào `C:\ChatServer`, mở tường lửa, cho server tự chạy khi bật máy (Task Scheduler) và in địa chỉ để nhập vào client. Chạy lại để cập nhật (giữ dữ liệu); `go-cai-dat.bat` để gỡ. Nguồn của bộ cài nằm ở [deploy/windows/](deploy/windows/).
 
 **Cài server trên Linux (systemd):** chép `dist/chat-server-linux-amd64.tar.gz` lên máy chủ rồi chạy:
 
@@ -96,8 +106,12 @@ Các lệnh của server:
 | Lệnh | Ý nghĩa |
 |---|---|
 | `chat-server [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f]` | chạy server |
-| `chat-server useradd -u <user> -p <mật khẩu> [-name "Tên"]` | tạo tài khoản (mật khẩu ít nhất 8 ký tự) |
+| `chat-server useradd -u <user> -p <mật khẩu> [-name "Tên"] [-admin]` | tạo tài khoản (mật khẩu ít nhất 8 ký tự); `-admin` cấp quyền quản trị |
 | `chat-server passwd -u <user> -p <mật khẩu mới>` | đổi mật khẩu và hủy các phiên đăng nhập cũ |
+| `chat-server setadmin -u <user> [-off]` | cấp (hoặc bỏ) quyền quản trị; dùng khi nâng cấp từ bản cũ chưa có quản trị |
+| `chat-server import -csv nhan-vien.csv` | tạo hàng loạt tài khoản; mỗi dòng `username,tên hiển thị,mật khẩu`, dòng tiêu đề bắt đầu bằng `username` được bỏ qua |
+
+Mọi lệnh đều nhận `-data <thư mục>` (mặc định `./data`).
 
 **Sao lưu:** chép cả thư mục `data/` (gồm `chat.db`, `chat.db-wal` và `uploads/`). Nên dừng server trước khi chép, hoặc dùng `sqlite3 chat.db ".backup backup.db"`.
 
@@ -116,17 +130,29 @@ REST (header `Authorization: Bearer <token>`):
 
 | Method | Đường dẫn | |
 |---|---|---|
-| POST | `/api/login` | `{username,password}` → `{token,user}` |
+| POST | `/api/login` | `{username,password}` → `{token,user}`; 403 nếu tài khoản chờ duyệt hoặc bị vô hiệu hoá |
+| POST | `/api/register` | `{username,displayName,password}` tạo tài khoản chờ duyệt (công khai) |
+| POST | `/api/password-reset` | `{username}` ghi nhận yêu cầu quên mật khẩu, luôn 204 (công khai) |
 | POST | `/api/logout` | |
 | GET | `/api/me`, `/api/users`, `/api/channels` | |
-| POST | `/api/channels` | `{name}` tạo kênh nhóm |
+| POST | `/api/me/password` | `{oldPassword,newPassword}` |
+| POST | `/api/channels` | `{name,memberIds}` tạo nhóm gồm người tạo và người được chọn |
+| GET/POST | `/api/channels/{id}/members` | danh sách / thêm thành viên `{userIds}` (người tạo hoặc quản trị) |
+| DELETE | `/api/channels/{id}/members/{userId}` | bớt người, hoặc tự rời nhóm |
 | POST | `/api/dm/{userId}` | lấy hoặc tạo kênh nhắn riêng |
 | GET | `/api/channels/{id}/messages?before=&limit=` | lịch sử, phân trang lùi |
 | POST | `/api/files` | multipart, field `file` → `Attachment` |
 | GET | `/api/files/{id}[?inline=1]` | tải file (kiểm tra quyền thành viên kênh) |
 | GET | `/ws` | WebSocket |
+| GET | `/api/admin/users`, `/api/admin/pending` | quản trị: mọi tài khoản / số việc chờ |
+| POST | `/api/admin/users` | quản trị tạo tài khoản `{username,displayName,password,isAdmin}` |
+| POST | `/api/admin/users/{id}/approve` | duyệt tài khoản chờ |
+| POST | `/api/admin/users/{id}/password` | `{password}` đặt mật khẩu tạm (người dùng phải đổi) |
+| DELETE | `/api/admin/users/{id}` | từ chối tài khoản chờ, hoặc vô hiệu hoá tài khoản đang dùng |
 
-WebSocket dùng gói `{type, data}`. Client gửi `message.send`. Server gửi `message.new`, `presence`, `channel.new` và `error`. Muốn gửi file kèm tin nhắn thì upload trước, sau đó gửi `message.send` kèm `attachmentIds`.
+Khi đang dùng mật khẩu tạm, mọi API chat và `/ws` trả 403 cho tới khi đổi mật khẩu. `/api/login`, `/api/register`, `/api/password-reset` giới hạn 20 lần/phút mỗi IP.
+
+WebSocket dùng gói `{type, data}`. Client gửi `message.send`. Server gửi `message.new`, `presence`, `channel.new`, `channel.removed` (bị bớt khỏi nhóm), `channel.members` (số thành viên đổi), `admin.pending` (chỉ quản trị: có đăng ký hoặc yêu cầu đặt lại mật khẩu mới) và `error`. Muốn gửi file kèm tin nhắn thì upload trước, sau đó gửi `message.send` kèm `attachmentIds`.
 
 ## Bước tiếp theo (chưa có trong bản khung)
 
@@ -134,7 +160,7 @@ WebSocket dùng gói `{type, data}`. Client gửi `message.send`. Server gửi `
 - Tìm kiếm tin nhắn (SQLite FTS5)
 - Trạng thái đã đọc đồng bộ giữa các máy (hiện số chưa đọc chỉ lưu ở client)
 - Đăng nhập bằng Active Directory/LDAP
+- Tài khoản tạo từ `import -csv` chưa bị bắt đổi mật khẩu ở lần đăng nhập đầu
 - Lưu token trong Keychain/Credential Manager thay vì file cấu hình
 - Client tự cập nhật từ server nội bộ
-- Kênh riêng tư và phân quyền quản trị kênh
 - Bảo mật bản dev: ký mã (code signing) bản macOS/Windows để thông báo hệ thống hoạt động ổn định
