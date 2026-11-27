@@ -2,8 +2,8 @@
 import * as Go from '../wailsjs/go/main/App';
 import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
 import type {
-  AdminPending, AdminUser, Attachment, Channel, ChannelRef, ConnStatus, Message, Presence, ServerError,
-  Settings, UploadProgress, User,
+  AdminPending, AdminUser, Attachment, Channel, ChannelRef, ConnStatus, Message, Presence, RestoreResult,
+  ServerError, Settings, UploadProgress, User,
 } from './types';
 
 // Wails trả về lỗi Go dưới dạng string; chuẩn hóa thành Error.
@@ -36,7 +36,12 @@ export const api = {
   listMembers: (channelId: number) => call<number[]>(Go.ListMembers(channelId)),
   addMembers: (channelId: number, userIds: number[]) => call<Channel>(Go.AddMembers(channelId, userIds)),
   removeMember: (channelId: number, userId: number) => call<void>(Go.RemoveMember(channelId, userId)),
+  renameChannel: (channelId: number, name: string) => call<Channel>(Go.RenameChannel(channelId, name)),
   openDM: (userId: number) => call<Channel>(Go.OpenDM(userId)),
+  deleteMessage: (id: number) => call<Message>(Go.DeleteMessage(id)),
+  deleteAttachment: (messageId: number, attachmentId: number) => call<Message>(Go.DeleteAttachment(messageId, attachmentId)),
+  pickAndSetAvatar: () => call<User | null>(Go.PickAndSetAvatar()),
+  removeAvatar: () => call<User>(Go.RemoveAvatar()),
   history: (channelId: number, before = 0) => call<Message[]>(Go.History(channelId, before)),
   sendMessage: (channelId: number, text: string, attachmentIds: number[], clientRef = '') =>
     call<void>(Go.SendMessage(channelId, text, attachmentIds, clientRef)),
@@ -54,6 +59,9 @@ export const api = {
   approveUser: (id: number) => call<void>(Go.ApproveUser(id)),
   adminSetPassword: (id: number, password: string) => call<void>(Go.AdminSetPassword(id, password)),
   deleteUser: (id: number) => call<void>(Go.DeleteUser(id)),
+  adminBackup: () => call<string>(Go.AdminBackup()),
+  pickBackupFile: () => call<string>(Go.PickBackupFile()),
+  adminRestore: (path: string) => call<RestoreResult>(Go.AdminRestore(path)),
 
   copy: (text: string) => ClipboardSetText(text),
 };
@@ -66,6 +74,9 @@ export const events = {
   onChannelRemoved: (cb: (r: ChannelRef) => void) => EventsOn('channel:removed', cb),
   onChannelMembers: (cb: (c: Channel) => void) => EventsOn('channel:members', cb),
   onAdminPending: (cb: (p: AdminPending) => void) => EventsOn('admin:pending', cb),
+  onMessageUpdated: (cb: (m: Message) => void) => EventsOn('message:updated', cb),
+  onChannelRenamed: (cb: (c: Channel) => void) => EventsOn('channel:updated', cb),
+  onUserUpdated: (cb: (u: User) => void) => EventsOn('user:updated', cb),
   onServerError: (cb: (e: ServerError) => void) => EventsOn('server:error', cb),
   onConnStatus: (cb: (s: ConnStatus) => void) => EventsOn('conn:status', cb),
   onAuthExpired: (cb: () => void) => EventsOn('auth:expired', cb),
@@ -75,6 +86,18 @@ export const events = {
 
 // URL ảnh xem trước, do Go proxy tới server (xem attachmentHandler trong app.go).
 export const attachmentURL = (id: number) => `/attach/${id}`;
+
+/** URL ảnh đại diện (Go proxy tới server); v đổi theo avatarVer để không dùng ảnh cache cũ. */
+export const avatarURL = (u: { id: number; avatarVer?: number }) => `/avatar/${u.id}?v=${u.avatarVer ?? 0}`;
+
+/** Người gửi được xoá tin của mình trong 60 phút; quản trị xoá mọi lúc (khớp protocol.DeleteWindow). */
+export const DELETE_WINDOW_MS = 60 * 60_000;
+
+export function canDeleteMessage(m: Message, me: User, now = Date.now()): boolean {
+  if (m.deleted) return false;
+  if (me.isAdmin) return true;
+  return m.senderId === me.id && now - new Date(m.createdAt).getTime() < DELETE_WINDOW_MS;
+}
 
 export function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;

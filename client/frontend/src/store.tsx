@@ -23,6 +23,9 @@ export type Action =
   | { type: 'loaded'; users: User[]; channels: Channel[] }
   | { type: 'channelAdded'; channel: Channel }
   | { type: 'channelUpdated'; channel: Channel }
+  | { type: 'channelRenamed'; channel: Channel }
+  | { type: 'messageUpdated'; message: Message }
+  | { type: 'userUpdated'; user: User }
   | { type: 'channelRemoved'; id: number }
   | { type: 'select'; id: number }
   | { type: 'history'; channelId: number; messages: Message[]; older: boolean }
@@ -34,7 +37,7 @@ export type Action =
 
 const PAGE = 50;
 
-const isGeneral = (c: Channel) => c.type === 'group' && c.name === 'general';
+const isGeneral = (c: Channel) => c.type === 'group' && !!c.isDefault;
 
 function reducer(s: State, a: Action): State {
   switch (a.type) {
@@ -54,6 +57,19 @@ function reducer(s: State, a: Action): State {
         channels: s.channels.map((c) => (c.id === a.channel.id
           ? { ...c, memberCount: a.channel.memberCount, createdBy: a.channel.createdBy } : c)),
       };
+    case 'channelRenamed':
+      return { ...s, channels: s.channels.map((c) => (c.id === a.channel.id ? { ...c, ...a.channel, peerId: c.peerId } : c)) };
+    case 'messageUpdated': {
+      const cur = s.messages[a.message.channelId];
+      if (!cur) return s;
+      return { ...s, messages: { ...s.messages, [a.message.channelId]: cur.map((m) => (m.id === a.message.id ? a.message : m)) } };
+    }
+    case 'userUpdated': {
+      const old = s.users[a.user.id];
+      const user = { ...old, ...a.user, online: old?.online ?? a.user.online };
+      const me = s.me.id === a.user.id ? { ...s.me, avatarVer: a.user.avatarVer, displayName: a.user.displayName } : s.me;
+      return { ...s, me, users: { ...s.users, [a.user.id]: user } };
+    }
     case 'channelRemoved': {
       const channels = s.channels.filter((c) => c.id !== a.id);
       const activeId = s.activeId === a.id ? (channels.find(isGeneral) ?? channels[0])?.id ?? null : s.activeId;
@@ -97,11 +113,12 @@ function reducer(s: State, a: Action): State {
   }
 }
 
+// Gộp theo id; bản mới (incoming) thay bản cũ để cập nhật cả tin đã bị xoá khi tải lại.
 function mergeById(cur: Message[], incoming: Message[]): Message[] {
-  const seen = new Set(cur.map((m) => m.id));
-  const add = incoming.filter((m) => !seen.has(m.id));
-  if (add.length === 0) return cur;
-  return [...cur, ...add].sort((x, y) => x.id - y.id);
+  if (incoming.length === 0) return cur;
+  const byId = new Map(cur.map((m) => [m.id, m]));
+  incoming.forEach((m) => byId.set(m.id, m));
+  return [...byId.values()].sort((x, y) => x.id - y.id);
 }
 
 interface Ctx {
@@ -125,10 +142,16 @@ export function useStore(): Ctx {
   return c;
 }
 
-/** Người tạo nhóm hoặc quản trị được thêm/bớt thành viên (#general thì không ai). */
+/** Người tạo nhóm hoặc quản trị được thêm/bớt thành viên (kênh mặc định thì không ai). */
 export function canManage(c: Channel, me: User): boolean {
-  if (c.type !== 'group' || c.name === 'general') return false;
+  if (c.type !== 'group' || c.isDefault) return false;
   return me.isAdmin || (!!c.createdBy && c.createdBy === me.id);
+}
+
+/** Quản trị đổi tên mọi nhóm (kể cả kênh mặc định); người tạo đổi tên nhóm của mình. */
+export function canRename(c: Channel, me: User): boolean {
+  if (c.type !== 'group') return false;
+  return me.isAdmin || (!c.isDefault && !!c.createdBy && c.createdBy === me.id);
 }
 
 export function StoreProvider({ me, children }: { me: User; children: ReactNode }) {
@@ -174,7 +197,7 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
   };
 
   const channelTitle = (c: Channel) => {
-    if (c.type === 'group') return `# ${c.name}`;
+    if (c.type === 'group') return c.name;
     const peer = c.peerId ? ref.current.users[c.peerId] : undefined;
     return peer ? peer.displayName : 'Tin nhắn riêng';
   };
@@ -193,18 +216,21 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
       events.onPresence((p) => dispatch({ type: 'presence', userId: p.userId, online: p.online })),
       events.onChannelNew((c) => {
         dispatch({ type: 'channelAdded', channel: c });
-        if (c.type === 'group') toast(`Bạn đã được thêm vào nhóm #${c.name}`);
+        if (c.type === 'group') toast(`Bạn đã được thêm vào nhóm «${c.name}»`);
       }),
       events.onChannelRemoved((r) => {
         const c = ref.current.channels.find((x) => x.id === r.channelId);
         dispatch({ type: 'channelRemoved', id: r.channelId });
-        if (c) toast(`Bạn không còn ở trong nhóm #${c.name}`);
+        if (c) toast(`Bạn không còn ở trong nhóm «${c.name}»`);
       }),
       events.onChannelMembers((c) => {
         dispatch({ type: 'channelUpdated', channel: c });
-        // #general thay đổi = có người mới được duyệt hoặc bị vô hiệu hoá.
-        if (c.name === 'general') reload();
+        // Kênh mặc định thay đổi = có người mới được duyệt hoặc bị vô hiệu hoá.
+        if (c.isDefault) reload();
       }),
+      events.onChannelRenamed((c) => dispatch({ type: 'channelRenamed', channel: c })),
+      events.onMessageUpdated((m) => dispatch({ type: 'messageUpdated', message: m })),
+      events.onUserUpdated((u) => dispatch({ type: 'userUpdated', user: u })),
       events.onAdminPending((p) => dispatch({ type: 'pending', pending: p })),
       events.onServerError((e) => toast(e.message)),
       events.onMessage((m) => {
@@ -216,7 +242,7 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
         if (!fromMe && !viewing) {
           const sender = s.users[m.senderId]?.displayName ?? 'Tin nhắn mới';
           const ch = s.channels.find((c) => c.id === m.channelId);
-          const where = ch && ch.type === 'group' ? ` trong #${ch.name}` : '';
+          const where = ch && ch.type === 'group' ? ` trong nhóm ${ch.name}` : '';
           const body = m.text || (m.attachments.length ? `📎 ${m.attachments.map((a) => a.name).join(', ')}` : '');
           api.notify(sender + where, body.slice(0, 200)).catch(() => {});
         }

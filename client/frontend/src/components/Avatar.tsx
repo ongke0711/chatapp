@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { avatarURL } from '../api';
 import type { User } from '../types';
 
 const COLORS = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0891b2', '#4f46e5', '#b45309', '#0d9488', '#be123c'];
@@ -10,13 +12,17 @@ export function initials(name: string): string {
   return (last[0] ?? '?').toUpperCase();
 }
 
+/** Ảnh đại diện nếu có (avatarVer > 0), không thì chữ cái đầu trên nền màu. */
 export function Avatar({ user, size = 32, showStatus }: { user?: User; size?: number; showStatus?: boolean }) {
   const name = user?.displayName ?? '?';
   const color = user ? COLORS[user.id % COLORS.length] : '#9ca3af';
+  const src = user && user.avatarVer ? avatarURL(user) : '';
+  const [failed, setFailed] = useState('');
+  const showImg = src && failed !== src;
   return (
-    <span className="avatar" style={{ width: size, height: size, background: color, fontSize: size * 0.42 }}
+    <span className="avatar" style={{ width: size, height: size, background: showImg ? 'transparent' : color, fontSize: size * 0.42 }}
           title={name}>
-      {initials(name)}
+      {showImg ? <img src={src} alt="" draggable={false} onError={() => setFailed(src)} /> : initials(name)}
       {showStatus && <span className={`avatar-status ${user?.online ? 'on' : ''}`} />}
     </span>
   );

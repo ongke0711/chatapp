@@ -10,6 +10,8 @@ export interface User {
   mustChangePassword?: boolean;
   /** Tài khoản đã bị vô hiệu hoá (vẫn giữ để hiện tên ở tin nhắn cũ). */
   disabled?: boolean;
+  /** > 0: có ảnh đại diện; đổi mỗi lần cập nhật. */
+  avatarVer?: number;
 }
 
 export type AccountStatus = 'pending' | 'active' | 'disabled';
@@ -34,9 +36,11 @@ export interface Channel {
   type: 'group' | 'dm';
   name: string;
   peerId?: number;
-  /** Người tạo nhóm; 0/không có: #general hoặc nhóm cũ (chỉ quản trị quản lý). */
+  /** Người tạo nhóm; 0/không có: kênh mặc định hoặc nhóm cũ (chỉ quản trị quản lý). */
   createdBy?: number;
   memberCount: number;
+  /** Kênh mặc định gồm mọi người (trước đây tên là general). */
+  isDefault?: boolean;
 }
 
 export interface Attachment {
@@ -54,6 +58,13 @@ export interface Message {
   text: string;
   attachments: Attachment[];
   createdAt: string; // ISO 8601
+  /** Tin đã bị xoá. */
+  deleted?: boolean;
+}
+
+export interface RestoreResult {
+  backupCreatedAt: string;
+  previousDataDir: string;
 }
 
 export interface Presence {

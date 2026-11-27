@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { api, MIN_PASSWORD, randomPassword } from '../api';
+import { api, baseName, events, formatSize, MIN_PASSWORD, randomPassword } from '../api';
 import { useStore } from '../store';
 import type { AdminUser } from '../types';
 import { Avatar } from './Avatar';
-import { IconCheck, IconCopy, IconKey, IconSearch, IconUserPlus, IconX } from './icons';
+import { IconCheck, IconCopy, IconDatabase, IconDownload, IconKey, IconSearch, IconUpload, IconUserPlus, IconX } from './icons';
 import { Modal } from './Modal';
 
-type Tab = 'pending' | 'resets' | 'users';
+type Tab = 'pending' | 'resets' | 'users' | 'backup';
 
 const dateFmt = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -61,9 +61,14 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
         <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>
           Tất cả tài khoản <span className="muted">({accounts.length})</span>
         </button>
+        <button className={tab === 'backup' ? 'active' : ''} onClick={() => setTab('backup')}>
+          <IconDatabase size={14} /> Sao lưu
+        </button>
       </div>
 
-      {loading && <div className="muted center">Đang tải…</div>}
+      {tab === 'backup' && <BackupTab />}
+
+      {loading && tab !== 'backup' && <div className="muted center">Đang tải…</div>}
 
       {!loading && tab === 'pending' && (
         <div className="admin-list">
@@ -227,6 +232,110 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
       <button type="submit" className="primary" disabled={busy}>Tạo</button>
       {error && <div className="error full">{error}</div>}
     </form>
+  );
+}
+
+const fullFmt = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** Sao lưu toàn bộ dữ liệu (tin nhắn, tài khoản, file) ra một file .zip và phục hồi từ file đó. */
+function BackupTab() {
+  const { toast } = useStore();
+  const [busy, setBusy] = useState<'' | 'backup' | 'restore'>('');
+  const [lastBackup, setLastBackup] = useState('');
+  const [restoreFile, setRestoreFile] = useState('');
+  const [confirmText, setConfirmText] = useState('');
+  const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
+  const [result, setResult] = useState('');
+
+  useEffect(() => events.onUploadProgress((p) => { if (p.key === 'restore') setProgress(p); }), []);
+
+  const backup = async () => {
+    setBusy('backup');
+    try {
+      const path = await api.adminBackup();
+      if (path) {
+        setLastBackup(path);
+        toast('Đã sao lưu xong');
+      }
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const pick = async () => {
+    try {
+      const path = await api.pickBackupFile();
+      if (path) { setRestoreFile(path); setConfirmText(''); setResult(''); }
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+
+  const restore = async () => {
+    setBusy('restore');
+    setProgress(null);
+    try {
+      const r = await api.adminRestore(restoreFile);
+      setResult(`Đã phục hồi bản sao lưu lúc ${fullFmt.format(new Date(r.backupCreatedAt))}. `
+        + `Dữ liệu trước khi phục hồi được giữ trên máy chủ tại: ${r.previousDataDir}`);
+      setRestoreFile('');
+      setConfirmText('');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy('');
+      setProgress(null);
+    }
+  };
+
+  return (
+    <div className="backup">
+      <section className="backup-card">
+        <div className="backup-icon"><IconDownload size={20} /></div>
+        <div className="backup-main">
+          <h3>Sao lưu dữ liệu</h3>
+          <p className="muted">Tải về một file .zip gồm toàn bộ tài khoản, nhóm, tin nhắn, file đính kèm và ảnh đại diện.
+            Có thể sao lưu khi máy chủ đang chạy. Nên sao lưu định kỳ và cất file ở nơi an toàn (chứa dữ liệu nội bộ).</p>
+          {lastBackup && <p className="ok">Đã lưu: {lastBackup} <button className="link" onClick={() => api.revealInFolder(lastBackup)}>Mở thư mục</button></p>}
+        </div>
+        <button className="primary" onClick={backup} disabled={!!busy}>
+          {busy === 'backup' ? 'Đang sao lưu…' : 'Sao lưu ngay'}
+        </button>
+      </section>
+
+      <section className="backup-card warn">
+        <div className="backup-icon"><IconUpload size={20} /></div>
+        <div className="backup-main">
+          <h3>Phục hồi từ bản sao lưu</h3>
+          <p className="muted">Thay <b>toàn bộ</b> dữ liệu hiện tại bằng dữ liệu trong file sao lưu. Tin nhắn gửi sau thời điểm sao lưu sẽ mất
+            khỏi ứng dụng (máy chủ vẫn giữ bản cũ trong thư mục <code>before-restore-…</code>). Mọi người sẽ bị ngắt kết nối và
+            có thể phải đăng nhập lại.</p>
+          {restoreFile && (
+            <div className="restore-confirm">
+              <div>File: <b>{baseName(restoreFile)}</b></div>
+              <label>Gõ <b>PHUC HOI</b> để xác nhận
+                <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} spellCheck={false} autoFocus />
+              </label>
+              {progress && progress.total > 0 && (
+                <div className="muted">Đang gửi {formatSize(progress.sent)} / {formatSize(progress.total)}
+                  {progress.sent >= progress.total && ' · máy chủ đang kiểm tra và phục hồi…'}</div>
+              )}
+              <div className="row-end">
+                <button onClick={() => setRestoreFile('')} disabled={busy === 'restore'}>Huỷ</button>
+                <button className="danger" onClick={restore}
+                        disabled={busy === 'restore' || confirmText.trim().toUpperCase() !== 'PHUC HOI'}>
+                  {busy === 'restore' ? 'Đang phục hồi…' : 'Phục hồi'}
+                </button>
+              </div>
+            </div>
+          )}
+          {result && <p className="info">{result}</p>}
+        </div>
+        {!restoreFile && <button onClick={pick} disabled={!!busy}>Chọn file…</button>}
+      </section>
+    </div>
   );
 }
 

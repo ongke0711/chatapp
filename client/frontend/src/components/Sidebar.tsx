@@ -5,7 +5,7 @@ import type { User } from '../types';
 import { AccountDialog } from './AccountDialog';
 import { AdminPanel } from './AdminPanel';
 import { Avatar } from './Avatar';
-import { IconChat, IconHash, IconPlus, IconSettings, IconShield } from './icons';
+import { IconChat, IconPlus, IconSettings, IconShield, IconUsers } from './icons';
 import { NewGroupDialog } from './NewGroupDialog';
 
 const connLabel = { online: 'Đã kết nối', connecting: 'Đang kết nối…', offline: 'Mất kết nối' };
@@ -44,7 +44,13 @@ export function Sidebar({ onLogout }: { onLogout: () => void }) {
 
   return (
     <aside className="sidebar">
-      <div className="side-brand"><IconChat size={20} /> Chat nội bộ</div>
+      <div className="side-brand">
+        <span className="brand-logo"><IconChat size={20} /></span>
+        <span className="brand-text">
+          <span className="brand-title">Gửi tin nhắn nội bộ</span>
+          <span className="brand-tag">Kết nối · Chia sẻ · Bảo mật</span>
+        </span>
+      </div>
 
       <button className="me" onClick={() => setDialog('account')} title="Tài khoản">
         <Avatar user={{ ...state.me, online: state.conn === 'online' }} size={36} showStatus />
@@ -63,7 +69,7 @@ export function Sidebar({ onLogout }: { onLogout: () => void }) {
         </div>
         {groups.map((c) => (
           <button key={c.id} className={`item ${state.activeId === c.id ? 'active' : ''}`} onClick={() => selectChannel(c.id)}>
-            <span className="item-main"><span className="item-icon"><IconHash size={16} /></span>{c.name}</span>
+            <span className="item-main"><span className="item-icon group-icon"><IconUsers size={15} /></span><span className="item-name">{c.name}</span></span>
             {badge(c.id)}
           </button>
         ))}

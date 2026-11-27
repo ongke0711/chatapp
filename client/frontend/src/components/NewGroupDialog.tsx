@@ -17,7 +17,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const ch = await api.createChannel(name.trim().replace(/\s+/g, '-'), [...selected]);
+      const ch = await api.createChannel(name.trim(), [...selected]);
       dispatch({ type: 'channelAdded', channel: ch });
       selectChannel(ch.id);
       onClose();
@@ -32,7 +32,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Tạo nhóm chat" onClose={onClose}>
       <form className="form" onSubmit={submit}>
         <label>Tên nhóm
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="vd. du-an-a, ke-toan" autoFocus required />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="vd. Dự án A, Kế toán" maxLength={40} autoFocus required />
         </label>
         <div className="field-label">Thêm thành viên (có thể thêm sau)</div>
         <UserPicker users={candidates} selected={selected} onChange={setSelected} />

@@ -14,7 +14,7 @@ export function MembersPanel({ channel, onClose }: { channel: Channel; onClose: 
   const [ids, setIds] = useState<number[]>([]);
   const [adding, setAdding] = useState(false);
   const manage = canManage(channel, state.me);
-  const isGeneral = channel.name === 'general';
+  const isGeneral = !!channel.isDefault;
 
   useEffect(() => {
     let alive = true;
@@ -87,7 +87,7 @@ function AddMembersDialog({ channel, existing, onClose, onAdded }: {
       const ch = await api.addMembers(channel.id, [...selected]);
       dispatch({ type: 'channelUpdated', channel: ch });
       onAdded([...selected]);
-      toast(`Đã thêm ${selected.size} người vào #${channel.name}`);
+      toast(`Đã thêm ${selected.size} người vào nhóm ${channel.name}`);
       onClose();
     } catch (e) {
       toast((e as Error).message);
@@ -97,7 +97,7 @@ function AddMembersDialog({ channel, existing, onClose, onAdded }: {
   };
 
   return (
-    <Modal title={`Thêm người vào #${channel.name}`} onClose={onClose}
+    <Modal title={`Thêm người vào nhóm ${channel.name}`} onClose={onClose}
            footer={<>
              <button onClick={onClose}>Huỷ</button>
              <button className="primary" onClick={submit} disabled={busy || selected.size === 0}>

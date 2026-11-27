@@ -82,7 +82,7 @@ export function LoginScreen({ onLogin, notice }: { onLogin: (u: User) => void; n
     <div className="login">
       <div className="login-brand">
         <div className="brand-mark"><IconChat size={28} /></div>
-        <div className="brand-name">Chat nội bộ</div>
+        <div className="brand-name">Gửi tin nhắn nội bộ</div>
         <div className="brand-sub">Trò chuyện và chia sẻ tài liệu trong công ty</div>
       </div>
 

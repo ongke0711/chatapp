@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api, attachmentURL, formatSize } from '../api';
 import { useStore } from '../store';
-import type { Attachment } from '../types';
+import type { Attachment, Message } from '../types';
+import { IconX } from './icons';
 
 const icon = (name: string) => {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
@@ -14,10 +15,28 @@ const icon = (name: string) => {
   return '📄';
 };
 
-export function AttachmentView({ att }: { att: Attachment }) {
-  const { toast } = useStore();
+/** onDelete: có khi người xem được xoá file này (người gửi trong 60 phút, hoặc quản trị). */
+export function AttachmentView({ att, onDelete }: { att: Attachment; onDelete?: () => Promise<Message> }) {
+  const { dispatch, toast } = useStore();
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+
+  const remove = async () => {
+    if (!onDelete) return;
+    if (!asking) {
+      setAsking(true);
+      window.setTimeout(() => setAsking(false), 4000);
+      return;
+    }
+    setBusy(true);
+    try {
+      dispatch({ type: 'messageUpdated', message: await onDelete() });
+    } catch (e) {
+      toast((e as Error).message);
+      setBusy(false);
+    }
+  };
 
   const download = async () => {
     setBusy(true);
@@ -48,6 +67,13 @@ export function AttachmentView({ att }: { att: Attachment }) {
         ) : (
           <button className="ghost small" onClick={download} disabled={busy}>{busy ? 'Đang tải…' : 'Tải về'}</button>
         )}
+        {onDelete && (asking ? (
+          <button className="small danger" onClick={remove} disabled={busy}>Xoá file?</button>
+        ) : (
+          <button className="icon-btn small-icon file-del" onClick={remove} title="Xoá file đính kèm" aria-label="Xoá file đính kèm">
+            <IconX size={14} />
+          </button>
+        ))}
       </div>
     </div>
   );

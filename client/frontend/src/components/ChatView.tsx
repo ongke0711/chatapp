@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { useStore } from '../store';
-import type { Message } from '../types';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { api, canDeleteMessage } from '../api';
+import { canRename, useStore } from '../store';
+import type { Channel, Message } from '../types';
 import { AttachmentView } from './AttachmentView';
 import { Avatar } from './Avatar';
 import { Composer } from './Composer';
-import { IconChat, IconHash, IconUsers } from './icons';
+import { IconChat, IconEdit, IconTrash, IconUsers } from './icons';
 import { MembersPanel } from './MembersPanel';
+import { Modal } from './Modal';
 
 const timeFmt = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const dayFmt = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -27,6 +29,13 @@ export function ChatView() {
   const prevHeight = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // Đồng hồ cập nhật mỗi 30 s để nút xoá tự ẩn khi tin quá 60 phút.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   // Giữ vị trí cuộn: tự xuống cuối khi có tin mới nếu đang ở cuối;
   // giữ nguyên chỗ đang đọc khi tải tin cũ.
@@ -75,9 +84,15 @@ export function ChatView() {
       <main className="chat">
         <header className="chat-header">
           <div className="chat-title">
-            {isGroup ? <span className="title-icon"><IconHash size={18} /></span> : <Avatar user={peer} size={34} showStatus />}
+            {isGroup ? <span className="title-icon"><IconUsers size={18} /></span> : <Avatar user={peer} size={34} showStatus />}
             <div>
-              <div className="chat-name">{title}</div>
+              <div className="chat-name">
+                {title}
+                {canRename(channel, state.me) && (
+                  <button className="icon-btn small-icon rename-btn" onClick={() => setRenaming(true)}
+                          title="Đổi tên nhóm" aria-label="Đổi tên nhóm"><IconEdit size={14} /></button>
+                )}
+              </div>
               <div className="muted">
                 {isGroup ? `${channel.memberCount} thành viên`
                   : peer?.disabled ? 'Tài khoản đã bị vô hiệu hoá'
@@ -103,10 +118,11 @@ export function ChatView() {
             const head = newDay || startsGroup(prev, m);
             const sender = state.users[m.senderId];
             const mine = m.senderId === state.me.id;
+            const deletable = canDeleteMessage(m, state.me, now);
             return (
               <div key={m.id}>
                 {newDay && <div className="day"><span>{dayFmt.format(new Date(m.createdAt))}</span></div>}
-                <div className={`msg ${mine ? 'mine' : ''} ${head ? 'msg-head' : ''}`}>
+                <div className={`msg ${mine ? 'mine' : ''} ${head ? 'msg-head' : ''} ${m.deleted ? 'msg-deleted' : ''}`}>
                   {!mine && <div className="msg-avatar">{head && <Avatar user={sender} size={34} />}</div>}
                   <div className="msg-body">
                     {head && (
@@ -115,17 +131,108 @@ export function ChatView() {
                         <span className="muted">{timeFmt.format(new Date(m.createdAt))}</span>
                       </div>
                     )}
-                    {m.text && <div className="bubble">{m.text}</div>}
-                    {m.attachments.map((a) => <AttachmentView key={a.id} att={a} />)}
+                    {m.deleted ? (
+                      <div className="bubble bubble-deleted">Tin nhắn đã bị xoá</div>
+                    ) : (
+                      <>
+                        {m.text && <div className="bubble">{m.text}</div>}
+                        {m.attachments.map((a) => (
+                          <AttachmentView key={a.id} att={a}
+                                          onDelete={deletable ? () => api.deleteAttachment(m.id, a.id) : undefined} />
+                        ))}
+                      </>
+                    )}
                   </div>
+                  {deletable && <MessageActions message={m} />}
                 </div>
               </div>
             );
           })}
         </div>
-        <Composer channelId={channel.id} placeholder={isGroup ? `Nhắn vào #${channel.name}` : `Nhắn cho ${title}`} />
+        <Composer channelId={channel.id} placeholder={isGroup ? `Nhắn vào nhóm ${channel.name}` : `Nhắn cho ${title}`} />
       </main>
       {isGroup && showMembers && <MembersPanel channel={channel} onClose={() => setShowMembers(false)} />}
+      {renaming && <RenameDialog channel={channel} onClose={() => setRenaming(false)} />}
     </div>
+  );
+}
+
+/** Nút xoá hiện khi rê chuột vào tin; bấm hai lần để xác nhận. */
+function MessageActions({ message }: { message: Message }) {
+  const { state, dispatch, toast } = useStore();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const t = window.setTimeout(() => setAsking(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [asking]);
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      dispatch({ type: 'messageUpdated', message: await api.deleteMessage(message.id) });
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  };
+
+  const others = message.senderId !== state.me.id;
+  return (
+    <div className={`msg-actions ${asking ? 'visible' : ''}`}>
+      {asking ? (
+        <button className="small danger" onClick={remove} disabled={busy}>
+          {others ? 'Xoá tin của người khác?' : 'Xoá tin này?'}
+        </button>
+      ) : (
+        <button className="icon-btn small-icon" onClick={() => setAsking(true)} title="Xoá tin nhắn" aria-label="Xoá tin nhắn">
+          <IconTrash size={15} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RenameDialog({ channel, onClose }: { channel: Channel; onClose: () => void }) {
+  const { dispatch, toast } = useStore();
+  const [name, setName] = useState(channel.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const ch = await api.renameChannel(channel.id, name.trim());
+      dispatch({ type: 'channelRenamed', channel: ch });
+      toast(`Đã đổi tên nhóm thành «${ch.name}»`);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Đổi tên nhóm" onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <label>Tên mới
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus required maxLength={40} />
+        </label>
+        {channel.isDefault && <p className="muted">Đây là kênh chung gồm tất cả mọi người; đổi tên không ảnh hưởng thành viên.</p>}
+        {error && <div className="error">{error}</div>}
+        <div className="row-end">
+          <button type="button" onClick={onClose}>Huỷ</button>
+          <button type="submit" className="primary" disabled={busy || !name.trim() || name.trim() === channel.name}>
+            {busy ? 'Đang lưu…' : 'Lưu'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
