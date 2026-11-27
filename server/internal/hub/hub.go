@@ -4,6 +4,8 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -13,27 +15,45 @@ import (
 	"github.com/coder/websocket"
 )
 
+// Các thông số giữ kết nối. Máy ảo hoặc máy client đang ngủ/App Nap có thể trả pong
+// chậm vài chục giây, nên chỉ đóng kết nối khi nhiều lần ping liên tiếp không có hồi âm.
 const (
-	sendBuffer   = 64
-	writeTimeout = 10 * time.Second
-	pingInterval = 30 * time.Second
+	sendBuffer   = 256
+	writeTimeout = 15 * time.Second
 	readLimit    = 64 << 10
+
+	DefaultPingInterval = 25 * time.Second
+	DefaultPongTimeout  = 30 * time.Second
+	DefaultMaxMissed    = 2 // số lần ping liên tiếp không có pong trước khi đóng
 )
+
+type keepalive struct {
+	interval, timeout time.Duration
+	maxMissed         int
+}
+
+// SetKeepalive đổi chu kỳ ping, thời gian chờ pong và số lần lỡ tối đa (gọi trước khi phục vụ).
+func (h *Hub) SetKeepalive(interval, timeout time.Duration, missed int) {
+	h.ka = keepalive{interval, timeout, missed}
+}
 
 // Conn là một kết nối của một user (một user có thể mở trên nhiều máy).
 type Conn struct {
 	UserID int64
 	ws     *websocket.Conn
 	send   chan []byte
+	ka     keepalive
 }
 
 type Hub struct {
 	mu    sync.RWMutex
 	conns map[int64]map[*Conn]struct{}
+	ka    keepalive
 }
 
 func New() *Hub {
-	return &Hub{conns: map[int64]map[*Conn]struct{}{}}
+	return &Hub{conns: map[int64]map[*Conn]struct{}{},
+		ka: keepalive{DefaultPingInterval, DefaultPongTimeout, DefaultMaxMissed}}
 }
 
 // OnlineUsers trả về tập user đang online.
@@ -103,6 +123,17 @@ func (h *Hub) Broadcast(typ string, v any) {
 	}
 }
 
+// DisconnectAll đóng mọi kết nối (sau khi phục hồi dữ liệu); client tự kết nối lại.
+func (h *Hub) DisconnectAll(reason string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, set := range h.conns {
+		for c := range set {
+			go c.ws.Close(websocket.StatusServiceRestart, reason)
+		}
+	}
+}
+
 // Disconnect đóng mọi kết nối của user (tài khoản bị vô hiệu hoá hoặc bị đặt
 // lại mật khẩu). Client nhận lỗi xác thực khi kết nối lại và về màn hình đăng nhập.
 func (h *Hub) Disconnect(userID int64, reason string) {
@@ -140,12 +171,14 @@ func marshal(typ string, v any) ([]byte, error) {
 // Serve chạy vòng đọc/ghi cho một kết nối tới khi đóng.
 // onMessage được gọi tuần tự cho mỗi Envelope client gửi lên.
 func (h *Hub) Serve(ctx context.Context, ws *websocket.Conn, userID int64, onMessage func(context.Context, *Conn, protocol.Envelope)) {
-	c := &Conn{UserID: userID, ws: ws, send: make(chan []byte, sendBuffer)}
+	c := &Conn{UserID: userID, ws: ws, send: make(chan []byte, sendBuffer), ka: h.ka}
 	ws.SetReadLimit(readLimit)
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	go c.writeLoop(ctx, cancel)
+	go c.pingLoop(ctx, cancel)
+	start := time.Now()
 
 	if h.add(c) {
 		h.Broadcast(protocol.EvPresence, protocol.Presence{UserID: userID, Online: true})
@@ -160,6 +193,11 @@ func (h *Hub) Serve(ctx context.Context, ws *websocket.Conn, userID int64, onMes
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
+			reason := err
+			if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+				reason = cause
+			}
+			slog.Info("ws đóng", "user", userID, "sau", time.Since(start).Round(time.Second), "lý do", closeReason(reason))
 			return
 		}
 		var env protocol.Envelope
@@ -171,10 +209,14 @@ func (h *Hub) Serve(ctx context.Context, ws *websocket.Conn, userID int64, onMes
 	}
 }
 
-func (c *Conn) writeLoop(ctx context.Context, cancel context.CancelFunc) {
-	defer cancel()
-	ticker := time.NewTicker(pingInterval)
-	defer ticker.Stop()
+func closeReason(err error) string {
+	if st := websocket.CloseStatus(err); st != -1 {
+		return fmt.Sprintf("client đóng (%d)", st)
+	}
+	return err.Error()
+}
+
+func (c *Conn) writeLoop(ctx context.Context, cancel context.CancelCauseFunc) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -184,13 +226,38 @@ func (c *Conn) writeLoop(ctx context.Context, cancel context.CancelFunc) {
 			err := c.ws.Write(wctx, websocket.MessageText, b)
 			wc()
 			if err != nil {
+				cancel(fmt.Errorf("ghi thất bại: %w", err))
 				return
 			}
+		}
+	}
+}
+
+// pingLoop chạy riêng để việc chờ pong không chặn việc gửi tin.
+func (c *Conn) pingLoop(ctx context.Context, cancel context.CancelCauseFunc) {
+	ticker := time.NewTicker(c.ka.interval)
+	defer ticker.Stop()
+	missed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
-			pctx, pc := context.WithTimeout(ctx, writeTimeout)
+			pctx, pc := context.WithTimeout(ctx, c.ka.timeout)
 			err := c.ws.Ping(pctx)
 			pc()
-			if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				missed = 0
+				continue
+			}
+			missed++
+			slog.Warn("ws không nhận được pong", "user", c.UserID, "lần", missed, "err", err)
+			if missed >= c.ka.maxMissed {
+				cancel(fmt.Errorf("mất phản hồi ping %d lần liên tiếp", missed))
+				c.ws.CloseNow()
 				return
 			}
 		}

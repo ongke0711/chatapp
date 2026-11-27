@@ -22,27 +22,71 @@ var (
 const GeneralChannel = "general"
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 // Open mở (hoặc tạo) database và chạy migration.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
+	s := &Store{path: path}
+	if err := s.open(); err != nil {
 		return nil, err
-	}
-	// SQLite chỉ có một writer; giới hạn kết nối để tránh SQLITE_BUSY.
-	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return s, nil
 }
 
+func (s *Store) open() error {
+	dsn := "file:" + s.path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	// SQLite chỉ có một writer; giới hạn kết nối để tránh SQLITE_BUSY.
+	db.SetMaxOpenConns(1)
+	s.db = db
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) Close() error { return s.db.Close() }
+
+// Path là đường dẫn file database.
+func (s *Store) Path() string { return s.path }
+
+// Reopen mở lại database sau khi file bị thay (phục hồi bản sao lưu). Người gọi phải
+// bảo đảm không còn truy vấn nào đang chạy và đã gọi Close trước đó.
+func (s *Store) Reopen() error { return s.open() }
+
+// SchemaVersion là số migration đã chạy.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	var v int
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(v), 0) FROM schema_version`).Scan(&v)
+	return v, err
+}
+
+// LatestSchema là phiên bản schema mà bản server này tạo ra.
+func LatestSchema() int { return len(migrations) }
+
+// BackupTo ghi bản chụp nhất quán của database ra file dst (chưa tồn tại).
+func (s *Store) BackupTo(ctx context.Context, dst string) error {
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dst)
+	return err
+}
+
+// CheckIntegrity chạy PRAGMA integrity_check.
+func (s *Store) CheckIntegrity(ctx context.Context) error {
+	var res string
+	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return fmt.Errorf("database lỗi: %s", res)
+	}
+	return nil
+}
 
 var migrations = []string{
 	`CREATE TABLE users (
@@ -98,6 +142,13 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN reset_requested_at INTEGER;
 	ALTER TABLE channels ADD COLUMN created_by INTEGER REFERENCES users(id);`,
+
+	// 3: kênh mặc định đổi tên được, ảnh đại diện, xoá tin nhắn.
+	`ALTER TABLE channels ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;
+	UPDATE channels SET is_default = 1 WHERE type = 'group' AND name = 'general';
+	ALTER TABLE users ADD COLUMN avatar_path TEXT;
+	ALTER TABLE users ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE messages ADD COLUMN deleted_at INTEGER;`,
 }
 
 func (s *Store) migrate() error {
@@ -135,12 +186,12 @@ func isUnique(err error) bool {
 // ---------- users ----------
 
 // userCols là các cột dùng cho protocol.User (alias bảng users = u).
-const userCols = `u.id, u.username, u.display_name, u.is_admin, u.must_change_password, u.status`
+const userCols = `u.id, u.username, u.display_name, u.is_admin, u.must_change_password, u.status, u.avatar_ver`
 
 func scanUser(sc interface{ Scan(...any) error }, u *protocol.User, status *string) error {
 	var admin, mustChange int
 	var st string
-	if err := sc.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &st); err != nil {
+	if err := sc.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &st, &u.AvatarVer); err != nil {
 		return err
 	}
 	u.IsAdmin = admin != 0
@@ -191,14 +242,14 @@ func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordH
 func joinGeneral(ctx context.Context, tx *sql.Tx, userID int64) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO channel_members(channel_id, user_id)
-		 SELECT id, ? FROM channels WHERE type = 'group' AND name = ?`, userID, GeneralChannel)
+		 SELECT id, ? FROM channels WHERE type = 'group' AND is_default = 1`, userID)
 	return err
 }
 
 // GeneralID trả về id của kênh #general.
 func (s *Store) GeneralID(ctx context.Context) (int64, error) {
 	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM channels WHERE type = 'group' AND name = ?`, GeneralChannel).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM channels WHERE type = 'group' AND is_default = 1 ORDER BY id LIMIT 1`).Scan(&id)
 	return id, err
 }
 
@@ -208,7 +259,7 @@ func (s *Store) UserCredentials(ctx context.Context, username string) (protocol.
 	var status, hash string
 	row := s.db.QueryRowContext(ctx, `SELECT `+userCols+`, u.password_hash FROM users u WHERE u.username = ?`, username)
 	var admin, mustChange int
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &status, &hash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &admin, &mustChange, &status, &u.AvatarVer, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, "", "", ErrNotFound
 	}
@@ -331,7 +382,7 @@ func (s *Store) AdminUsers(ctx context.Context) ([]protocol.AdminUser, error) {
 		var a protocol.AdminUser
 		var admin, mustChange, reset int
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Username, &a.DisplayName, &admin, &mustChange, &a.Status, &reset, &created); err != nil {
+		if err := rows.Scan(&a.ID, &a.Username, &a.DisplayName, &admin, &mustChange, &a.Status, &a.AvatarVer, &reset, &created); err != nil {
 			return nil, err
 		}
 		a.IsAdmin, a.MustChangePassword, a.ResetRequested = admin != 0, mustChange != 0, reset != 0
@@ -491,7 +542,7 @@ func (s *Store) PurgeExpiredSessions(ctx context.Context) error {
 // ---------- channels ----------
 
 const channelCols = `c.id, c.type, c.name, COALESCE(c.created_by, 0),
-	(SELECT COUNT(*) FROM channel_members mc WHERE mc.channel_id = c.id)`
+	(SELECT COUNT(*) FROM channel_members mc WHERE mc.channel_id = c.id), c.is_default`
 
 // Channels trả về các kênh mà user là thành viên.
 func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel, error) {
@@ -500,7 +551,7 @@ func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel,
 		        COALESCE((SELECT m2.user_id FROM channel_members m2
 		                  WHERE m2.channel_id = c.id AND m2.user_id != ? LIMIT 1), ?)
 		 FROM channels c JOIN channel_members m ON m.channel_id = c.id AND m.user_id = ?
-		 ORDER BY c.type DESC, c.name != 'general', c.name COLLATE NOCASE, c.id`, userID, userID, userID)
+		 ORDER BY c.type DESC, c.is_default DESC, c.name COLLATE NOCASE, c.id`, userID, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +560,7 @@ func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel,
 	for rows.Next() {
 		var c protocol.Channel
 		var peer int64
-		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount, &peer); err != nil {
+		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount, &c.IsDefault, &peer); err != nil {
 			return nil, err
 		}
 		if c.Type == protocol.ChannelDM {
@@ -524,11 +575,56 @@ func (s *Store) Channels(ctx context.Context, userID int64) ([]protocol.Channel,
 func (s *Store) Channel(ctx context.Context, id int64) (protocol.Channel, error) {
 	var c protocol.Channel
 	err := s.db.QueryRowContext(ctx, `SELECT `+channelCols+` FROM channels c WHERE c.id = ?`, id).
-		Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount)
+		Scan(&c.ID, &c.Type, &c.Name, &c.CreatedBy, &c.MemberCount, &c.IsDefault)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
 	return c, err
+}
+
+// RenameChannel đổi tên kênh nhóm; ErrExists nếu trùng tên nhóm khác.
+func (s *Store) RenameChannel(ctx context.Context, id int64, name string) error {
+	if taken, err := groupNameTaken(ctx, s.db, name, id); err != nil {
+		return err
+	} else if taken {
+		return ErrExists
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE channels SET name = ? WHERE id = ? AND type = 'group'`, name, id)
+	if isUnique(err) {
+		return ErrExists
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// groupNameTaken so tên không phân biệt hoa thường theo Unicode (COLLATE NOCASE của
+// SQLite chỉ xử lý chữ ASCII, không nhận "Đ" = "đ").
+func groupNameTaken(ctx context.Context, q querier, name string, exceptID int64) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, name FROM channels WHERE type = 'group'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var n string
+		if err := rows.Scan(&id, &n); err != nil {
+			return false, err
+		}
+		if id != exceptID && strings.EqualFold(n, name) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // CreateGroupChannel tạo kênh nhóm gồm người tạo và các thành viên được chọn
@@ -539,6 +635,11 @@ func (s *Store) CreateGroupChannel(ctx context.Context, name string, creatorID i
 		return protocol.Channel{}, err
 	}
 	defer tx.Rollback()
+	if taken, err := groupNameTaken(ctx, tx, name, 0); err != nil {
+		return protocol.Channel{}, err
+	} else if taken {
+		return protocol.Channel{}, ErrExists
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO channels(type, name, created_at, created_by) VALUES ('group', ?, ?, ?)`,
 		name, time.Now().Unix(), creatorID)
 	if err != nil {
@@ -732,7 +833,7 @@ func (s *Store) Messages(ctx context.Context, channelID, before int64, limit int
 		before = 1 << 62
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, sender_id, text, created_at FROM messages
+		`SELECT id, sender_id, text, created_at, deleted_at IS NOT NULL FROM messages
 		 WHERE channel_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, channelID, before, limit)
 	if err != nil {
 		return nil, err
@@ -741,7 +842,7 @@ func (s *Store) Messages(ctx context.Context, channelID, before int64, limit int
 	for rows.Next() {
 		m := protocol.Message{ChannelID: channelID, Attachments: []protocol.Attachment{}}
 		var ts int64
-		if err := rows.Scan(&m.ID, &m.SenderID, &m.Text, &ts); err != nil {
+		if err := rows.Scan(&m.ID, &m.SenderID, &m.Text, &ts, &m.Deleted); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -819,4 +920,149 @@ func (s *Store) AttachmentFile(ctx context.Context, id int64) (AttachmentFile, e
 	}
 	f.IsImage = protocol.IsImage(f.Name)
 	return f, err
+}
+
+// ---------- xoá tin nhắn ----------
+
+// MessageInfo là thông tin cần để kiểm tra quyền xoá.
+type MessageInfo struct {
+	ID        int64
+	ChannelID int64
+	SenderID  int64
+	CreatedAt time.Time
+	Deleted   bool
+}
+
+func (s *Store) MessageInfo(ctx context.Context, id int64) (MessageInfo, error) {
+	var mi MessageInfo
+	var ts int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, channel_id, sender_id, created_at, deleted_at IS NOT NULL FROM messages WHERE id = ?`, id).
+		Scan(&mi.ID, &mi.ChannelID, &mi.SenderID, &ts, &mi.Deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mi, ErrNotFound
+	}
+	mi.CreatedAt = time.UnixMilli(ts).UTC()
+	return mi, err
+}
+
+// Message trả về một tin nhắn kèm file đính kèm.
+func (s *Store) Message(ctx context.Context, id int64) (protocol.Message, error) {
+	mi, err := s.MessageInfo(ctx, id)
+	if err != nil {
+		return protocol.Message{}, err
+	}
+	msgs, err := s.Messages(ctx, mi.ChannelID, id+1, 1)
+	if err != nil {
+		return protocol.Message{}, err
+	}
+	if len(msgs) == 0 || msgs[0].ID != id {
+		return protocol.Message{}, ErrNotFound
+	}
+	return msgs[0], nil
+}
+
+// DeleteMessage xoá mềm tin nhắn: xoá nội dung và mọi file đính kèm (giữ hàng để
+// phân trang không lệch). Trả về đường dẫn (tương đối) các file cần xoá khỏi đĩa.
+func (s *Store) DeleteMessage(ctx context.Context, id int64) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	paths, err := attachmentPaths(ctx, tx, `SELECT path FROM attachments WHERE message_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ?`, id); err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE messages SET text = '', deleted_at = ? WHERE id = ?`, time.Now().UnixMilli(), id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return paths, tx.Commit()
+}
+
+// DeleteAttachment bỏ một file khỏi tin nhắn. Nếu tin không còn chữ và file nào
+// thì tin được đánh dấu đã xoá. Trả về đường dẫn file cần xoá khỏi đĩa.
+func (s *Store) DeleteAttachment(ctx context.Context, messageID, attachmentID int64) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var path string
+	err = tx.QueryRowContext(ctx, `SELECT path FROM attachments WHERE id = ? AND message_id = ?`, attachmentID, messageID).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE id = ?`, attachmentID); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE messages SET deleted_at = ? WHERE id = ? AND text = ''
+		 AND NOT EXISTS (SELECT 1 FROM attachments WHERE message_id = ?)`, time.Now().UnixMilli(), messageID, messageID); err != nil {
+		return "", err
+	}
+	return path, tx.Commit()
+}
+
+func attachmentPaths(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ---------- ảnh đại diện ----------
+
+// SetAvatar lưu đường dẫn ảnh đại diện (tương đối trong uploads; rỗng = gỡ ảnh) và
+// tăng phiên bản để client tải lại. Trả về đường dẫn cũ (để xoá file) và user mới.
+func (s *Store) SetAvatar(ctx context.Context, userID int64, path string) (old string, u protocol.User, err error) {
+	var oldNull sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT avatar_path FROM users WHERE id = ?`, userID).Scan(&oldNull); errors.Is(err, sql.ErrNoRows) {
+		return "", u, ErrNotFound
+	} else if err != nil {
+		return "", u, err
+	}
+	var q string
+	var args []any
+	if path == "" {
+		q, args = `UPDATE users SET avatar_path = NULL, avatar_ver = 0 WHERE id = ?`, []any{userID}
+	} else {
+		// Dùng thời gian (ms) làm phiên bản để không trùng với ảnh đã cache trước đó.
+		q, args = `UPDATE users SET avatar_path = ?, avatar_ver = ? WHERE id = ?`, []any{path, time.Now().UnixMilli(), userID}
+	}
+	if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+		return "", u, err
+	}
+	u, err = s.User(ctx, userID)
+	return oldNull.String, u, err
+}
+
+// AvatarPath trả về đường dẫn ảnh đại diện (ErrNotFound nếu chưa có).
+func (s *Store) AvatarPath(ctx context.Context, userID int64) (string, error) {
+	var p sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT avatar_path FROM users WHERE id = ?`, userID).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !p.Valid) {
+		return "", ErrNotFound
+	}
+	return p.String, err
 }

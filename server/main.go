@@ -5,6 +5,8 @@
 //	chat-server passwd   -u <username> -p <mật khẩu mới> [-data ./data]
 //	chat-server setadmin -u <username> [-off] [-data ./data]
 //	chat-server import   -csv nhan-vien.csv [-data ./data]   (cột: username,tên hiển thị,mật khẩu)
+//	chat-server backup   [-out file.zip] [-data ./data]
+//	chat-server restore  -in file.zip [-data ./data]          (dừng server trước)
 package main
 
 import (
@@ -25,6 +27,7 @@ import (
 
 	"chatapp/server/internal/api"
 	"chatapp/server/internal/auth"
+	"chatapp/server/internal/backup"
 	"chatapp/server/internal/hub"
 	"chatapp/server/internal/store"
 	"chatapp/shared/protocol"
@@ -48,8 +51,12 @@ func main() {
 		err = setAdmin(args)
 	case "import":
 		err = importCSV(args)
+	case "backup":
+		err = backupCmd(args)
+	case "restore":
+		err = restoreCmd(args)
 	default:
-		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd | setadmin | import)", cmd)
+		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd | setadmin | import | backup | restore)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lỗi:", err)
@@ -102,6 +109,7 @@ func serve(args []string) error {
 		Store:     st,
 		Auth:      auth.New(st),
 		Hub:       hub.New(),
+		DataDir:   *dataDir,
 		UploadDir: uploadDir,
 		MaxUpload: *maxMB << 20,
 	}
@@ -123,9 +131,11 @@ func serve(args []string) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := st.PurgeExpiredSessions(ctx); err != nil {
-					slog.Error("purge sessions", "err", err)
-				}
+				srv.WithStore(func() {
+					if err := st.PurgeExpiredSessions(ctx); err != nil {
+						slog.Error("purge sessions", "err", err)
+					}
+				})
 			}
 		}
 	}()
@@ -324,5 +334,60 @@ func passwd(args []string) error {
 		return err
 	}
 	fmt.Println("Đã đổi mật khẩu; các phiên đăng nhập cũ đã bị hủy.")
+	return nil
+}
+
+func backupCmd(args []string) error {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	dataDir := fs.String("data", "./data", "thư mục dữ liệu")
+	out := fs.String("out", "", "file sao lưu (mặc định chat-backup-<thời gian>.zip)")
+	fs.Parse(args)
+	if *out == "" {
+		*out = backup.FileName(time.Now())
+	}
+	st, err := openStore(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return err
+	}
+	if err := backup.Write(context.Background(), st, filepath.Join(*dataDir, "uploads"), *dataDir, f); err != nil {
+		f.Close()
+		os.Remove(*out)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Println("Đã sao lưu vào", *out)
+	return nil
+}
+
+func restoreCmd(args []string) error {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	dataDir := fs.String("data", "./data", "thư mục dữ liệu")
+	in := fs.String("in", "", "file sao lưu (.zip)")
+	fs.Parse(args)
+	if *in == "" {
+		return errors.New("thiếu -in <file.zip>")
+	}
+	if err := os.MkdirAll(*dataDir, 0o750); err != nil {
+		return err
+	}
+	staging := filepath.Join(*dataDir, fmt.Sprintf(".restore-staging-%d", time.Now().UnixNano()))
+	defer os.RemoveAll(staging)
+	m, err := backup.Stage(context.Background(), *in, staging)
+	if err != nil {
+		return err
+	}
+	old, err := backup.Swap(*dataDir, staging)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Đã phục hồi bản sao lưu lúc %s. Dữ liệu cũ được giữ ở %s\n", m.CreatedAt.Local().Format("02/01/2006 15:04"), old)
+	fmt.Println("Lưu ý: nếu server đang chạy, hãy khởi động lại server.")
 	return nil
 }

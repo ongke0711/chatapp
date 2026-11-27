@@ -31,7 +31,23 @@ const (
 	EvChannelMembers = "channel.members"
 	// EvAdminPending: (chỉ gửi quản trị) có đăng ký mới hoặc yêu cầu đặt lại mật khẩu. Data: AdminPending.
 	EvAdminPending = "admin.pending"
+	// EvMessageUpdated: tin nhắn bị xoá (Deleted) hoặc bị bỏ bớt file đính kèm. Data: Message.
+	EvMessageUpdated = "message.updated"
+	// EvChannelUpdated: kênh nhóm được đổi tên. Data: Channel.
+	EvChannelUpdated = "channel.updated"
+	// EvUserUpdated: thông tin người dùng đổi (ảnh đại diện). Data: User.
+	EvUserUpdated = "user.updated"
 )
+
+// DeleteWindow: người gửi được xoá tin nhắn / file đính kèm của mình trong khoảng này.
+// Quản trị xoá được mọi lúc.
+const DeleteWindow = 60 * time.Minute
+
+// MaxAvatarUpload giới hạn dung lượng ảnh đại diện tải lên.
+const MaxAvatarUpload int64 = 5 << 20
+
+// AvatarSize là cạnh (pixel) của ảnh đại diện sau khi server thu nhỏ.
+const AvatarSize = 256
 
 // Trạng thái tài khoản.
 const (
@@ -83,6 +99,8 @@ type User struct {
 	MustChangePassword bool `json:"mustChangePassword,omitempty"`
 	// Disabled: tài khoản đã bị vô hiệu hoá; vẫn trả về để tin nhắn cũ hiện đúng tên.
 	Disabled bool `json:"disabled,omitempty"`
+	// AvatarVer > 0: có ảnh đại diện; đổi mỗi lần cập nhật để client tải lại.
+	AvatarVer int64 `json:"avatarVer,omitempty"`
 }
 
 // AdminUser là thông tin tài khoản quản trị xem được.
@@ -109,6 +127,9 @@ type Channel struct {
 	// khi đó chỉ quản trị quản lý thành viên).
 	CreatedBy   int64 `json:"createdBy,omitempty"`
 	MemberCount int   `json:"memberCount"`
+	// IsDefault: kênh mặc định gồm mọi người (trước đây là #general); đổi tên được nhưng
+	// không thêm/bớt thành viên thủ công.
+	IsDefault bool `json:"isDefault,omitempty"`
 }
 
 // ChannelRef chỉ định một kênh theo id.
@@ -131,6 +152,8 @@ type Message struct {
 	Text        string       `json:"text"`
 	Attachments []Attachment `json:"attachments"`
 	CreatedAt   time.Time    `json:"createdAt"`
+	// Deleted: tin đã bị xoá (Text rỗng, không còn file).
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 // Envelope bọc mọi gói tin WebSocket.
@@ -214,6 +237,17 @@ type AdminCreateUserRequest struct {
 	DisplayName string `json:"displayName"`
 	Password    string `json:"password"`
 	IsAdmin     bool   `json:"isAdmin"`
+}
+
+type RenameChannelRequest struct {
+	Name string `json:"name"`
+}
+
+// BackupManifest nằm trong file sao lưu (manifest.json).
+type BackupManifest struct {
+	App           string    `json:"app"`
+	SchemaVersion int       `json:"schemaVersion"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 type APIError struct {

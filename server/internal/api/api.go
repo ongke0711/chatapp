@@ -34,8 +34,11 @@ type Server struct {
 	Store     *store.Store
 	Auth      *auth.Service
 	Hub       *hub.Hub
+	DataDir   string // thư mục dữ liệu (chat.db); dùng cho sao lưu/phục hồi
 	UploadDir string
 	MaxUpload int64
+
+	gate sync.RWMutex // xem gateMiddleware
 
 	limitOnce sync.Once
 	limiter   *rateLimiter // cho đăng nhập, đăng ký, quên mật khẩu
@@ -60,15 +63,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/logout", protect(http.HandlerFunc(s.logout)))
 	mux.Handle("GET /api/me", protect(http.HandlerFunc(s.me)))
 	mux.Handle("POST /api/me/password", protect(http.HandlerFunc(s.changePassword)))
+	mux.Handle("POST /api/me/avatar", chat(s.uploadAvatar))
+	mux.Handle("DELETE /api/me/avatar", chat(s.deleteAvatar))
+	mux.Handle("GET /api/avatars/{userId}", chat(s.avatar))
 
 	mux.Handle("GET /api/users", chat(s.users))
 	mux.Handle("GET /api/channels", chat(s.channels))
 	mux.Handle("POST /api/channels", chat(s.createChannel))
+	mux.Handle("PATCH /api/channels/{id}", chat(s.renameChannel))
 	mux.Handle("GET /api/channels/{id}/members", chat(s.listMembers))
 	mux.Handle("POST /api/channels/{id}/members", chat(s.addMembers))
 	mux.Handle("DELETE /api/channels/{id}/members/{userId}", chat(s.removeMember))
 	mux.Handle("POST /api/dm/{userId}", chat(s.openDM))
 	mux.Handle("GET /api/channels/{id}/messages", chat(s.messages))
+	mux.Handle("DELETE /api/messages/{id}", chat(s.deleteMessage))
+	mux.Handle("DELETE /api/messages/{id}/attachments/{attId}", chat(s.deleteAttachment))
 	mux.Handle("POST /api/files", chat(s.upload))
 	mux.Handle("GET /api/files/{id}", chat(s.download))
 	mux.Handle("GET /ws", chat(s.ws))
@@ -79,7 +88,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/admin/users/{id}/approve", admin(s.adminApprove))
 	mux.Handle("POST /api/admin/users/{id}/password", admin(s.adminSetPassword))
 	mux.Handle("DELETE /api/admin/users/{id}", admin(s.adminDeleteUser))
-	return logRequests(mux)
+	mux.Handle("GET /api/admin/backup", admin(s.adminBackup))
+	mux.Handle("POST /api/admin/restore", admin(s.adminRestore))
+	return logRequests(s.gateMiddleware(mux))
 }
 
 // ---------- helpers ----------
@@ -194,17 +205,21 @@ func (s *Server) channels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, chs)
 }
 
-// validChannelName: chữ thường, số, '-', '_', 1–40 ký tự (cho phép chữ có dấu).
-func validChannelName(name string) bool {
+const channelNameRule = "tên nhóm 1–40 ký tự, không chứa #, /, \\"
+
+// normalizeChannelName bỏ dấu # ở đầu, gộp khoảng trắng; tên 1–40 ký tự (có dấu, có khoảng trắng),
+// không chứa #, /, \\ hay ký tự điều khiển.
+func normalizeChannelName(raw string) (string, bool) {
+	name := strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(raw), "#")), " ")
 	if n := utf8.RuneCountInString(name); n < 1 || n > 40 {
-		return false
+		return "", false
 	}
 	for _, r := range name {
-		if r == ' ' || r == '#' || r == '/' || r == '\\' || r < 0x20 {
-			return false
+		if r == '#' || r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return "", false
 		}
 	}
-	return true
+	return name, true
 }
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
@@ -213,9 +228,9 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "dữ liệu không hợp lệ")
 		return
 	}
-	name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(req.Name), "#")))
-	if !validChannelName(name) {
-		writeErr(w, http.StatusBadRequest, "tên nhóm 1–40 ký tự, không chứa khoảng trắng, #, /")
+	name, ok := normalizeChannelName(req.Name)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, channelNameRule)
 		return
 	}
 	if len(req.MemberIDs) > 500 {
@@ -494,7 +509,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.Hub.Serve(context.WithoutCancel(r.Context()), conn, me.ID, s.onWSMessage)
+	releaseGate(r) // kết nối sống lâu: không giữ khoá đọc
+	s.Hub.Serve(context.WithoutCancel(r.Context()), conn, me.ID, func(ctx context.Context, c *hub.Conn, env protocol.Envelope) {
+		s.gate.RLock()
+		defer s.gate.RUnlock()
+		s.onWSMessage(ctx, c, env)
+	})
 }
 
 func (s *Server) onWSMessage(ctx context.Context, c *hub.Conn, env protocol.Envelope) {

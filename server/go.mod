@@ -6,6 +6,7 @@ require (
 	chatapp/shared v0.0.0
 	github.com/coder/websocket v1.8.15
 	golang.org/x/crypto v0.59.0
+	golang.org/x/image v0.41.0
 	modernc.org/sqlite v1.63.0
 )
 

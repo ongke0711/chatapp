@@ -12,9 +12,9 @@ import (
 )
 
 // canManage: người tạo nhóm hoặc quản trị được thêm/bớt thành viên.
-// #general luôn gồm mọi người nên không ai quản lý thủ công.
+// Kênh mặc định luôn gồm mọi người nên không ai quản lý thủ công.
 func canManage(ch protocol.Channel, u protocol.User) bool {
-	if ch.Type != protocol.ChannelGroup || ch.Name == store.GeneralChannel {
+	if ch.Type != protocol.ChannelGroup || ch.IsDefault {
 		return false
 	}
 	return u.IsAdmin || (ch.CreatedBy != 0 && ch.CreatedBy == u.ID)
@@ -113,7 +113,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := auth.UserFrom(r.Context())
-	if ch.Type != protocol.ChannelGroup || ch.Name == store.GeneralChannel {
+	if ch.Type != protocol.ChannelGroup || ch.IsDefault {
 		writeErr(w, http.StatusBadRequest, "không thể rời hoặc bớt người khỏi kênh này")
 		return
 	}
@@ -133,4 +133,49 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 	s.Hub.SendTo([]int64{userID}, protocol.EvChannelRemoved, protocol.ChannelRef{ChannelID: ch.ID})
 	s.announceMembers(r.Context(), ch.ID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// renameChannel: quản trị đổi tên mọi nhóm (kể cả kênh mặc định); người tạo nhóm đổi tên nhóm của mình.
+func (s *Server) renameChannel(w http.ResponseWriter, r *http.Request) {
+	ch, ok := s.groupChannel(w, r)
+	if !ok {
+		return
+	}
+	me := auth.UserFrom(r.Context())
+	if ch.Type != protocol.ChannelGroup {
+		writeErr(w, http.StatusBadRequest, "chỉ đổi tên được kênh nhóm")
+		return
+	}
+	if !me.IsAdmin && (ch.IsDefault || ch.CreatedBy == 0 || ch.CreatedBy != me.ID) {
+		writeErr(w, http.StatusForbidden, "chỉ quản trị hoặc người tạo nhóm được đổi tên")
+		return
+	}
+	var req protocol.RenameChannelRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	name, ok := normalizeChannelName(req.Name)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, channelNameRule)
+		return
+	}
+	if err := s.Store.RenameChannel(r.Context(), ch.ID, name); errors.Is(err, store.ErrExists) {
+		writeErr(w, http.StatusConflict, "đã có nhóm tên này")
+		return
+	} else if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	updated, err := s.Store.Channel(r.Context(), ch.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	members, err := s.Store.ChannelMembers(r.Context(), ch.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.Hub.SendTo(members, protocol.EvChannelUpdated, updated)
+	writeJSON(w, http.StatusOK, updated)
 }

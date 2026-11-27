@@ -27,6 +27,9 @@ import (
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
+	st  *store.Store
+	hub *hub.Hub
+	dir string
 }
 
 func setup(t *testing.T, maxUpload int64) *env {
@@ -44,10 +47,11 @@ func setup(t *testing.T, maxUpload int64) *env {
 			t.Fatal(err)
 		}
 	}
-	s := &api.Server{Store: st, Auth: auth.New(st), Hub: hub.New(), UploadDir: filepath.Join(dir, "uploads"), MaxUpload: maxUpload}
+	h := hub.New()
+	s := &api.Server{Store: st, Auth: auth.New(st), Hub: h, DataDir: dir, UploadDir: filepath.Join(dir, "uploads"), MaxUpload: maxUpload}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv}
+	return &env{t: t, srv: srv, st: st, hub: h, dir: dir}
 }
 
 func (e *env) do(method, path, token string, body io.Reader, ctype string, out any) int {
