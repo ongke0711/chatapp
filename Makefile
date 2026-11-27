@@ -9,7 +9,7 @@ CLIENT_LDFLAGS := -ldflags "-X main.defaultServerURL=$(SERVER_URL)"
 .PHONY: all server server-linux server-linux-arm64 server-windows server-windows-arm64 server-bundle \
 	server-windows-package server-windows-arm64-package \
 	client client-mac-universal client-windows client-windows-installer \
-	client-windows-arm64 client-windows-arm64-installer release dev run-server test clean
+	client-windows-arm64 client-windows-arm64-installer client-windows-package release dev run-server test clean
 
 all: server-linux server-windows client client-windows
 
@@ -83,6 +83,16 @@ client-mac-universal:
 client-windows:
 	cd client && wails build -platform windows/amd64 -skipbindings $(CLIENT_LDFLAGS)
 
+# Client Windows nén zip để phát (không cần makensis): giải nén rồi chạy ChatNoiBo.exe
+# -> dist/ChatNoiBo-windows-amd64.zip, dist/ChatNoiBo-windows-arm64.zip
+client-windows-package: client-windows client-windows-arm64
+	mkdir -p $(DIST)
+	rm -f $(DIST)/ChatNoiBo-windows-amd64.zip $(DIST)/ChatNoiBo-windows-arm64.zip
+	cd client/build/bin && zip -qX ../../../$(DIST)/ChatNoiBo-windows-amd64.zip ChatNoiBo.exe
+	cd client/build/bin && cp ChatNoiBo-arm64.exe ChatNoiBo.exe.arm64 && mkdir -p arm64 && mv ChatNoiBo.exe.arm64 arm64/ChatNoiBo.exe \
+		&& cd arm64 && zip -qX ../../../../$(DIST)/ChatNoiBo-windows-arm64.zip ChatNoiBo.exe && cd .. && rm -rf arm64
+	@echo "Đã tạo $(DIST)/ChatNoiBo-windows-amd64.zip và $(DIST)/ChatNoiBo-windows-arm64.zip"
+
 # Bộ cài NSIS cho Windows (cần cài makensis)
 client-windows-installer:
 	cd client && wails build -platform windows/amd64 -nsis $(CLIENT_LDFLAGS)
@@ -95,8 +105,8 @@ client-windows-arm64:
 client-windows-arm64-installer:
 	cd client && wails build -platform windows/arm64 -nsis $(CLIENT_LDFLAGS)
 
-# Mọi gói phát hành vào dist/: server Windows (x64, ARM64), Linux, client macOS universal.
-release: server-windows-package server-windows-arm64-package server-bundle client-mac-universal
+# Mọi gói phát hành vào dist/: server Windows (x64, ARM64), Linux, client macOS universal, client Windows (x64, ARM64).
+release: server-windows-package server-windows-arm64-package server-bundle client-mac-universal client-windows-package
 	@ls -lh $(DIST)
 
 dev:
