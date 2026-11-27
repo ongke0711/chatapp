@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, MIN_PASSWORD, shortServer } from '../api';
+import logo from '../assets/logo.png';
 import type { User } from '../types';
-import { IconChat, IconServer, IconSettings } from './icons';
+import { IconServer, IconSettings } from './icons';
 import { ServerSettingsDialog } from './ServerSettingsDialog';
 
 type Mode = 'login' | 'register' | 'forgot';
@@ -81,7 +82,7 @@ export function LoginScreen({ onLogin, notice }: { onLogin: (u: User) => void; n
   return (
     <div className="login">
       <div className="login-brand">
-        <div className="brand-mark"><IconChat size={28} /></div>
+        <img className="brand-mark brand-logo-img" src={logo} alt="" draggable={false} />
         <div className="brand-name">Gửi tin nhắn nội bộ</div>
         <div className="brand-sub">Trò chuyện và chia sẻ tài liệu trong công ty</div>
       </div>

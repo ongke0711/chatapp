@@ -5,7 +5,8 @@ import type { User } from '../types';
 import { AccountDialog } from './AccountDialog';
 import { AdminPanel } from './AdminPanel';
 import { Avatar } from './Avatar';
-import { IconChat, IconPlus, IconSettings, IconShield, IconUsers } from './icons';
+import logo from '../assets/logo.png';
+import { IconPlus, IconSettings, IconShield, IconUsers } from './icons';
 import { NewGroupDialog } from './NewGroupDialog';
 
 const connLabel = { online: 'Đã kết nối', connecting: 'Đang kết nối…', offline: 'Mất kết nối' };
@@ -45,7 +46,7 @@ export function Sidebar({ onLogout }: { onLogout: () => void }) {
   return (
     <aside className="sidebar">
       <div className="side-brand">
-        <span className="brand-logo"><IconChat size={20} /></span>
+        <img className="brand-logo" src={logo} alt="" draggable={false} />
         <span className="brand-text">
           <span className="brand-title">Gửi tin nhắn nội bộ</span>
           <span className="brand-tag">Kết nối · Chia sẻ · Bảo mật</span>
