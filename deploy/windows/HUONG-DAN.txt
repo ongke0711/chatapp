@@ -8,7 +8,9 @@ CÀI ĐẶT MÁY CHỦ CHAT NỘI BỘ TRÊN WINDOWS
    (Nếu Windows báo "Windows protected your PC": bấm More info -> Run anyway.)
 3. Mở mục "Cài đặt / Cập nhật": nhập cổng (mặc định 8443), tên và mật khẩu
    quản trị, giữ dấu chọn "Không cho máy này tự ngủ", bấm Cài đặt.
-   (Cách cũ không có giao diện: nhấp đúp cai-dat.bat.)
+   DỰ PHÒNG (nếu QuanLyMayChu.exe không mở được, vd. máy thiếu WebView2):
+   vào thư mục du-phong-bat, nhấp đúp cai-dat.bat và trả lời câu hỏi;
+   bật/tắt bằng quan-ly-may-chu.bat, gỡ bằng go-cai-dat.bat.
 4. Cuối cùng màn hình hiện địa chỉ, ví dụ http://192.168.1.25:8443.
    Trên máy nhân viên: mở ứng dụng, bấm nút Cài đặt (bánh răng)
    ở màn hình đăng nhập và nhập địa chỉ này.

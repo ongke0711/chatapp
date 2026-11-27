@@ -9,5 +9,12 @@
   "author": {
     "name": "",
     "email": ""
+  },
+  "info": {
+    "companyName": "Chat nội bộ",
+    "productName": "Chat nội bộ",
+    "productVersion": "1.1.0",
+    "copyright": "",
+    "comments": "Gửi tin nhắn nội bộ"
   }
 }

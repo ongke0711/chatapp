@@ -12,7 +12,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # đọc đúng tiếng Việt do chat-server.exe in ra
 
 $Here       = $PSScriptRoot
-$SourceExe  = Join-Path $Here 'chat-server.exe'
+# Gói cài: chat-server.exe và nhan-vien.csv ở thư mục gốc, các script .bat dự phòng ở du-phong-bat\.
+$Pkg        = if (Test-Path (Join-Path $Here 'chat-server.exe')) { $Here } else { Split-Path -Parent $Here }
+$SourceExe  = Join-Path $Pkg 'chat-server.exe'
 $InstallDir = 'C:\ChatServer'
 $DataDir    = Join-Path $InstallDir 'data'
 $Exe        = Join-Path $InstallDir 'chat-server.exe'
@@ -92,6 +94,7 @@ Say "   Đã chép $Exe"
 $Tools = @('QuanLyMayChu.exe', 'quan-ly-may-chu.ps1', 'quan-ly-may-chu.bat', 'bat-may-chu.bat', 'tat-may-chu.bat', 'khoi-dong-lai-may-chu.bat')
 foreach ($t in $Tools) {
     $src = Join-Path $Here $t
+    if (-not (Test-Path $src)) { $src = Join-Path $Pkg $t }
     if (Test-Path $src) {
         Copy-Item -Force $src (Join-Path $InstallDir $t)
         Unblock-File -Path (Join-Path $InstallDir $t) -ErrorAction SilentlyContinue
@@ -119,7 +122,7 @@ if ($createAdmin) {
 
 # ---------- 4. nhân viên từ CSV ----------
 Step '4. Tài khoản nhân viên'
-$csv = Join-Path $Here 'nhan-vien.csv'
+$csv = Join-Path $Pkg 'nhan-vien.csv'
 if (Test-Path $csv) {
     $rows = @(Get-Content -Path $csv -Encoding UTF8 | Where-Object { $_.Trim() -ne '' }).Count - 1
     if ($rows -gt 0 -and (AskYesNo "Tạo $rows tài khoản từ nhan-vien.csv?" $true)) {

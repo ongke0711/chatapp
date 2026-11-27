@@ -51,16 +51,17 @@ server-windows-package: server-windows
 server-windows-arm64-package: server-windows-arm64
 	$(call win_package,arm64)
 
-# win_package(arch): build trình quản lý có giao diện (manager/, QuanLyMayChu.exe), chép cùng exe + deploy/windows vào thư mục tạm dist/pkg-<arch>/, nén zip rồi xoá thư mục tạm;
+# win_package(arch): build trình quản lý có giao diện (manager/, QuanLyMayChu.exe), chép cùng exe + deploy/windows (.bat/.ps1 vào du-phong-bat/: cách cài cũ không có giao diện) vào thư mục tạm dist/pkg-<arch>/, nén zip rồi xoá thư mục tạm;
 # file văn bản đổi sang CRLF, .ps1/.csv/.txt thêm BOM UTF-8 để PowerShell 5.1, Notepad,
 # Excel đọc đúng tiếng Việt.
 define win_package
 	cd manager && wails build -platform windows/$(1) -skipbindings -o QuanLyMayChu-$(1).exe
-	mkdir -p $(DIST)/pkg-$(1)/chat-server-windows-$(1)
+	mkdir -p $(DIST)/pkg-$(1)/chat-server-windows-$(1)/du-phong-bat
 	cp -f $(DIST)/chat-server-windows-$(1).exe $(DIST)/pkg-$(1)/chat-server-windows-$(1)/chat-server.exe
 	cp -f manager/build/bin/QuanLyMayChu-$(1).exe $(DIST)/pkg-$(1)/chat-server-windows-$(1)/QuanLyMayChu.exe
 	for f in deploy/windows/*; do \
-		out=$(DIST)/pkg-$(1)/chat-server-windows-$(1)/$$(basename $$f); \
+		case $$f in *.bat|*.ps1) sub=du-phong-bat/;; *) sub=;; esac; \
+		out=$(DIST)/pkg-$(1)/chat-server-windows-$(1)/$$sub$$(basename $$f); \
 		case $$f in *.ps1|*.csv|*.txt) bom=1;; *) bom=0;; esac; \
 		perl -pe 'BEGIN{binmode STDOUT; print "\xEF\xBB\xBF" if '$$bom' } s/^\xEF\xBB\xBF// if $$. == 1; s/\r?\n/\r\n/' $$f > $$out; \
 	done
