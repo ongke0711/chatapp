@@ -84,6 +84,17 @@ make release                       # mọi gói phát hành: 2 zip server Window
 make test
 ```
 
+**Bộ cài Windows (makensis) trên Mac không có Homebrew:** có Homebrew thì chỉ cần `brew install makensis`. Không có thì build makensis từ mã nguồn NSIS 3.11 vào `~/.local/nsis` (Makefile tự thêm `~/.local/bin` vào PATH):
+
+1. Tải `nsis-3.11-src.tar.bz2` và `nsis-3.11.zip` (bản Windows, chứa Stubs/Plugins/Include) từ sourceforge.net/projects/nsis, giải nén.
+2. `pip3 install --user scons`
+3. Vá `WCToUTF16LEHlpr::Create` trong `Source/utf.cpp` để tự chuyển wchar_t → UTF-16LE thay vì gọi iconv: iconv của macOS từ chối các mã ký tự nội bộ NSIS dùng cho hằng số shell, makensis bị dừng với lỗi `std::bad_alloc`.
+4. Trong thư mục mã nguồn: `scons SKIPSTUBS=all SKIPPLUGINS=all SKIPUTILS=all SKIPMISC=all NSIS_CONFIG_CONST_DATA_PATH=no makensis`
+5. Chép thư mục `nsis-3.11` (bản Windows) thành `~/.local/nsis`, chép `build/urelease/makensis/makensis` vào `~/.local/nsis/bin/`.
+6. Tạo `~/.local/bin/makensis` là script gọi `$HOME/.local/nsis/bin/makensis -INPUTCHARSET UTF8 "$@"` (không dùng symlink: makensis tìm Stubs theo đường dẫn của chính nó; `-INPUTCHARSET UTF8` để đọc đúng tên tiếng Việt).
+
+Bộ cài nằm ở `dist/ChatNoiBo-windows-{amd64,arm64}-installer.exe`, cài vào Program Files và tạo lối tắt Start Menu/Desktop.
+
 **Điền sẵn địa chỉ máy chủ:** truyền `SERVER_URL` khi build client để màn hình đăng nhập có sẵn địa chỉ, nhân viên chỉ cần nhập tài khoản. Người dùng vẫn sửa được ô này, và sau lần đăng nhập đầu, địa chỉ lưu trong `config.json` được ưu tiên.
 
 ```sh

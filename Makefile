@@ -1,6 +1,9 @@
 # Yêu cầu: Go 1.26+, Node.js 20+, Wails CLI v2 (go install github.com/wailsapp/wails/v2/cmd/wails@latest)
 DIST := dist
 
+# makensis tự build (không có Homebrew) nằm ở ~/.local/bin, xem README mục "Bộ cài Windows".
+export PATH := $(HOME)/.local/bin:$(PATH)
+
 # Địa chỉ máy chủ điền sẵn ở màn hình đăng nhập, ví dụ:
 #   make client-mac-universal client-windows-installer SERVER_URL=https://chat.congty.local:8443
 SERVER_URL ?=
@@ -93,17 +96,19 @@ client-windows-package: client-windows client-windows-arm64
 		&& cd arm64 && zip -qX ../../../../$(DIST)/ChatNoiBo-windows-arm64.zip ChatNoiBo.exe && cd .. && rm -rf arm64
 	@echo "Đã tạo $(DIST)/ChatNoiBo-windows-amd64.zip và $(DIST)/ChatNoiBo-windows-arm64.zip"
 
-# Bộ cài NSIS cho Windows (cần cài makensis)
+# Bộ cài NSIS cho Windows (cần cài makensis) -> dist/ChatNoiBo-windows-amd64-installer.exe
 client-windows-installer:
 	cd client && wails build -platform windows/amd64 -nsis $(CLIENT_LDFLAGS)
+	mkdir -p $(DIST) && cp "client/build/bin/Chat nội bộ-amd64-installer.exe" $(DIST)/ChatNoiBo-windows-amd64-installer.exe
 
 # Client cho Windows 11 ARM -> client/build/bin/ChatNoiBo-arm64.exe
 client-windows-arm64:
 	cd client && wails build -platform windows/arm64 -skipbindings -o ChatNoiBo-arm64.exe $(CLIENT_LDFLAGS)
 
-# Bộ cài NSIS cho Windows 11 ARM (cần cài makensis)
+# Bộ cài NSIS cho Windows 11 ARM (cần cài makensis) -> dist/ChatNoiBo-windows-arm64-installer.exe
 client-windows-arm64-installer:
 	cd client && wails build -platform windows/arm64 -nsis $(CLIENT_LDFLAGS)
+	mkdir -p $(DIST) && cp "client/build/bin/Chat nội bộ-arm64-installer.exe" $(DIST)/ChatNoiBo-windows-arm64-installer.exe
 
 # Mọi gói phát hành vào dist/: server Windows (x64, ARM64), Linux, client macOS universal, client Windows (x64, ARM64).
 release: server-windows-package server-windows-arm64-package server-bundle client-mac-universal client-windows-package
