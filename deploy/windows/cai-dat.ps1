@@ -89,7 +89,7 @@ New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir | Out-Null
 Copy-Item -Force $SourceExe $Exe
 Unblock-File -Path $Exe -ErrorAction SilentlyContinue
 Say "   Đã chép $Exe"
-$Tools = @('quan-ly-may-chu.ps1', 'quan-ly-may-chu.bat', 'bat-may-chu.bat', 'tat-may-chu.bat', 'khoi-dong-lai-may-chu.bat')
+$Tools = @('QuanLyMayChu.exe', 'quan-ly-may-chu.ps1', 'quan-ly-may-chu.bat', 'bat-may-chu.bat', 'tat-may-chu.bat', 'khoi-dong-lai-may-chu.bat')
 foreach ($t in $Tools) {
     $src = Join-Path $Here $t
     if (Test-Path $src) {

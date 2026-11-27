@@ -5,3 +5,4 @@ server/data/
 *.db-shm
 .DS_Store
 /server/server
+/manager/build/bin/

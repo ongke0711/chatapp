@@ -51,12 +51,14 @@ server-windows-package: server-windows
 server-windows-arm64-package: server-windows-arm64
 	$(call win_package,arm64)
 
-# win_package(arch): chép exe + deploy/windows vào thư mục tạm dist/pkg-<arch>/, nén zip rồi xoá thư mục tạm;
+# win_package(arch): build trình quản lý có giao diện (manager/, QuanLyMayChu.exe), chép cùng exe + deploy/windows vào thư mục tạm dist/pkg-<arch>/, nén zip rồi xoá thư mục tạm;
 # file văn bản đổi sang CRLF, .ps1/.csv/.txt thêm BOM UTF-8 để PowerShell 5.1, Notepad,
 # Excel đọc đúng tiếng Việt.
 define win_package
+	cd manager && wails build -platform windows/$(1) -skipbindings -o QuanLyMayChu-$(1).exe
 	mkdir -p $(DIST)/pkg-$(1)/chat-server-windows-$(1)
 	cp -f $(DIST)/chat-server-windows-$(1).exe $(DIST)/pkg-$(1)/chat-server-windows-$(1)/chat-server.exe
+	cp -f manager/build/bin/QuanLyMayChu-$(1).exe $(DIST)/pkg-$(1)/chat-server-windows-$(1)/QuanLyMayChu.exe
 	for f in deploy/windows/*; do \
 		out=$(DIST)/pkg-$(1)/chat-server-windows-$(1)/$$(basename $$f); \
 		case $$f in *.ps1|*.csv|*.txt) bom=1;; *) bom=0;; esac; \
@@ -119,9 +121,9 @@ dev:
 
 # ---------- kiểm thử ----------
 test:
-	go vet ./server/... ./client/... ./shared/...
-	go test -race ./server/... ./client/internal/... ./shared/...
+	go vet ./server/... ./client/... ./shared/... ./manager/...
+	go test -race ./server/... ./client/internal/... ./shared/... ./manager/internal/...
 	cd client/frontend && npx tsc --noEmit
 
 clean:
-	rm -rf $(DIST) client/build/bin
+	rm -rf $(DIST) client/build/bin manager/build/bin

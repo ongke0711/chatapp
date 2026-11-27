@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Quản lý máy chủ Chat",
+  "outputfilename": "QuanLyMayChu",
+  "frontend:install": "",
+  "frontend:build": "",
+  "wailsjsdir": "./frontend/dist",
+  "author": {
+    "name": "",
+    "email": ""
+  },
+  "info": {
+    "companyName": "Chat nội bộ",
+    "productName": "Quản lý máy chủ Chat nội bộ",
+    "productVersion": "1.0.0",
+    "copyright": "",
+    "comments": "Cài đặt, bật/tắt, sao lưu, gỡ máy chủ Chat nội bộ"
+  }
+}

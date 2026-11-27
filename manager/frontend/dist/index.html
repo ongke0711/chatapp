@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quản lý máy chủ Chat nội bộ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <img src="logo.png" alt="" draggable="false">
+      <div>
+        <div class="brand-title">Máy chủ Chat</div>
+        <div class="brand-tag">Quản lý · Nội bộ</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav active" data-tab="status"><span class="ico">◉</span> Trạng thái</button>
+      <button class="nav" data-tab="install"><span class="ico">⬇</span> Cài đặt / Cập nhật</button>
+      <button class="nav" data-tab="backup"><span class="ico">⛁</span> Sao lưu &amp; Nhật ký</button>
+      <button class="nav" data-tab="uninstall"><span class="ico">✕</span> Gỡ cài đặt</button>
+    </nav>
+    <div class="side-foot" id="side-foot">C:\ChatServer</div>
+  </aside>
+
+  <main>
+    <div id="notice" class="notice hidden"></div>
+
+    <!-- TRẠNG THÁI -->
+    <section id="tab-status" class="tab">
+      <h1>Trạng thái máy chủ</h1>
+      <div class="hero" id="hero">
+        <div class="dot" id="dot"></div>
+        <div class="hero-text">
+          <div class="hero-title" id="hero-title">Đang kiểm tra…</div>
+          <div class="hero-sub" id="hero-sub"></div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" id="btn-start">▶ Bật</button>
+          <button class="btn" id="btn-restart">↻ Khởi động lại</button>
+          <button class="btn danger-outline" id="btn-stop">■ Tắt</button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>Tự chạy khi bật máy</h3>
+          <p class="muted">Máy chủ tự khởi động khi bật máy, không cần đăng nhập Windows.</p>
+          <label class="switch"><input type="checkbox" id="autostart"><span class="slider"></span><span id="autostart-label">—</span></label>
+        </div>
+        <div class="card">
+          <h3>Địa chỉ cho ứng dụng</h3>
+          <p class="muted">Nhập vào nút Cài đặt (bánh răng) ở màn hình đăng nhập.</p>
+          <ul class="addr" id="addresses"></ul>
+        </div>
+      </div>
+
+      <div class="row">
+        <button class="btn ghost" data-open="install">📂 Thư mục cài</button>
+        <button class="btn ghost" data-open="data">📂 Thư mục dữ liệu</button>
+        <button class="btn ghost" data-open="log">📄 Mở nhật ký</button>
+      </div>
+    </section>
+
+    <!-- CÀI ĐẶT -->
+    <section id="tab-install" class="tab hidden">
+      <h1 id="install-title">Cài đặt máy chủ</h1>
+      <div id="install-unavailable" class="callout warn hidden"></div>
+      <form id="install-form" class="form" autocomplete="off">
+        <div id="install-mode" class="callout info"></div>
+        <label>Cổng mạng
+          <input type="number" id="port" min="1" max="65535" value="8443" required>
+          <span class="hint">Mặc định 8443. Đổi cổng thì phải nhập lại địa chỉ trên máy nhân viên.</span>
+        </label>
+
+        <label class="check" id="create-admin-row"><input type="checkbox" id="create-admin"> Tạo thêm tài khoản quản trị</label>
+        <fieldset id="admin-fields">
+          <legend>Tài khoản quản trị</legend>
+          <div class="two">
+            <label>Tên đăng nhập<input id="admin-user" value="admin" spellcheck="false" autocapitalize="none"></label>
+            <label>Tên hiển thị<input id="admin-name" value="Quản trị"></label>
+          </div>
+          <div class="two">
+            <label>Mật khẩu (≥ 8 ký tự)<input type="password" id="admin-pass"></label>
+            <label>Nhập lại mật khẩu<input type="password" id="admin-pass2"></label>
+          </div>
+        </fieldset>
+
+        <label class="check" id="csv-row"><input type="checkbox" id="import-csv" checked> <span id="csv-label"></span></label>
+        <label class="check"><input type="checkbox" id="no-sleep" checked> Không cho máy này tự ngủ khi cắm điện (khuyên dùng — máy ngủ thì mọi người mất kết nối)</label>
+
+        <div class="row end">
+          <button type="submit" class="btn primary big" id="btn-install">Cài đặt</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- SAO LƯU -->
+    <section id="tab-backup" class="tab hidden">
+      <h1>Sao lưu &amp; Nhật ký</h1>
+      <div class="card">
+        <h3>Sao lưu dữ liệu</h3>
+        <p class="muted">Một file .zip gồm tài khoản, nhóm, tin nhắn, file đính kèm, ảnh đại diện. Sao lưu được khi máy chủ đang chạy.
+          Phục hồi: trong ứng dụng chat, đăng nhập quản trị → Quản trị → Sao lưu.</p>
+        <div class="row">
+          <button class="btn primary" id="btn-backup">Sao lưu ngay…</button>
+          <button class="btn ghost" data-open="backup">📂 Thư mục sao lưu</button>
+        </div>
+      </div>
+      <div class="card grow">
+        <div class="row between">
+          <h3>Nhật ký máy chủ</h3>
+          <div class="row">
+            <button class="btn small" id="btn-log-refresh">↻ Làm mới</button>
+            <button class="btn small ghost" data-open="log">Mở bằng Notepad</button>
+          </div>
+        </div>
+        <pre id="server-log" class="logview"></pre>
+      </div>
+    </section>
+
+    <!-- GỠ CÀI ĐẶT -->
+    <section id="tab-uninstall" class="tab hidden">
+      <h1>Gỡ cài đặt</h1>
+      <div class="callout warn">Gỡ máy chủ: dừng máy chủ, xoá tác vụ tự chạy, quy tắc tường lửa, lối tắt và chương trình.
+        Mặc định <b>giữ lại dữ liệu</b> để cài lại dùng tiếp.</div>
+      <label class="check"><input type="checkbox" id="delete-data"> Xoá luôn <b>DỮ LIỆU</b> (mọi tài khoản, tin nhắn, file đính kèm) — không khôi phục được</label>
+      <label id="confirm-row" class="hidden">Gõ <b>XOA</b> để xác nhận<input id="confirm-text" spellcheck="false"></label>
+      <div class="row end"><button class="btn danger big" id="btn-uninstall">Gỡ cài đặt</button></div>
+    </section>
+
+    <!-- NHẬT KÝ THAO TÁC -->
+    <div class="console">
+      <div class="console-head"><span>Nhật ký thao tác</span><button class="btn small ghost" id="btn-clear">Xoá</button></div>
+      <div id="console" class="console-body"></div>
+    </div>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
