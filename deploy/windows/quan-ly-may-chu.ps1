@@ -1,4 +1,4 @@
-# Quản lý máy chủ Chat nội bộ đã cài ở C:\ChatServer (chạy qua các file .bat cùng thư mục).
+﻿# Quản lý máy chủ Chat nội bộ đã cài ở C:\ChatServer (chạy qua các file .bat cùng thư mục).
 #
 #   quan-ly-may-chu.ps1 -Action start      bật máy chủ
 #   quan-ly-may-chu.ps1 -Action stop       tắt máy chủ

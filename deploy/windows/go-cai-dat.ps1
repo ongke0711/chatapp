@@ -1,4 +1,4 @@
-# Gỡ chat-server khỏi Windows: dừng và xoá tác vụ tự chạy, xoá quy tắc tường lửa,
+﻿# Gỡ chat-server khỏi Windows: dừng và xoá tác vụ tự chạy, xoá quy tắc tường lửa,
 # hỏi có xoá dữ liệu (tài khoản, tin nhắn, file đính kèm) hay không.
 # File này phải lưu dạng UTF-8 có BOM.
 

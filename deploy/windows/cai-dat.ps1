@@ -1,4 +1,4 @@
-# Cài hoặc cập nhật chat-server trên Windows (chạy qua cai-dat.bat, quyền Administrator).
+﻿# Cài hoặc cập nhật chat-server trên Windows (chạy qua cai-dat.bat, quyền Administrator).
 #
 #  - Chép chat-server.exe vào C:\ChatServer (dữ liệu ở C:\ChatServer\data, cài lại vẫn giữ).
 #  - Tạo tài khoản quản trị và (nếu có nhan-vien.csv cạnh file này) tài khoản nhân viên.

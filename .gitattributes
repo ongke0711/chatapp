@@ -1,0 +1,3 @@
+# Script Windows: CRLF khi checkout để cmd/PowerShell chạy đúng (file .ps1 đã có BOM UTF-8).
+deploy/windows/*.bat text eol=crlf
+deploy/windows/*.ps1 text eol=crlf
