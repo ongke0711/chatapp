@@ -6,8 +6,9 @@ DIST := dist
 SERVER_URL ?=
 CLIENT_LDFLAGS := -ldflags "-X main.defaultServerURL=$(SERVER_URL)"
 
-.PHONY: all server server-linux server-linux-arm64 server-windows server-bundle \
-	client client-mac-universal client-windows client-windows-installer dev run-server test clean
+.PHONY: all server server-linux server-linux-arm64 server-windows server-windows-arm64 server-bundle \
+	client client-mac-universal client-windows client-windows-installer \
+	client-windows-arm64 client-windows-arm64-installer dev run-server test clean
 
 all: server-linux server-windows client client-windows
 
@@ -34,6 +35,10 @@ server-bundle: server-linux
 server-windows:
 	cd server && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../$(DIST)/chat-server-windows-amd64.exe .
 
+# Windows 11 trên ARM (vd. máy ảo VMware Fusion/Parallels trên Mac chip Apple, Surface Pro X)
+server-windows-arm64:
+	cd server && CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o ../$(DIST)/chat-server-windows-arm64.exe .
+
 run-server:
 	cd server && go run . -addr :8443 -data ./data
 
@@ -55,6 +60,14 @@ client-windows:
 # Bộ cài NSIS cho Windows (cần cài makensis)
 client-windows-installer:
 	cd client && wails build -platform windows/amd64 -nsis $(CLIENT_LDFLAGS)
+
+# Client cho Windows 11 ARM -> client/build/bin/ChatNoiBo-arm64.exe
+client-windows-arm64:
+	cd client && wails build -platform windows/arm64 -skipbindings -o ChatNoiBo-arm64.exe $(CLIENT_LDFLAGS)
+
+# Bộ cài NSIS cho Windows 11 ARM (cần cài makensis)
+client-windows-arm64-installer:
+	cd client && wails build -platform windows/arm64 -nsis $(CLIENT_LDFLAGS)
 
 dev:
 	cd client && wails dev

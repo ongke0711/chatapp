@@ -65,6 +65,9 @@ make client                        # client/build/bin/Chat nội bộ.app (macOS
 make client-mac-universal          # dist/ChatNoiBo-macos-universal.zip (Intel + Apple Silicon)
 make client-windows                # client/build/bin/ChatNoiBo.exe (cross-compile từ macOS/Linux)
 make client-windows-installer      # bộ cài NSIS (cần makensis)
+make server-windows-arm64          # dist/chat-server-windows-arm64.exe (Windows 11 ARM)
+make client-windows-arm64          # client/build/bin/ChatNoiBo-arm64.exe (Windows 11 ARM)
+make client-windows-arm64-installer # bộ cài NSIS cho Windows 11 ARM (cần makensis)
 make test
 ```
 
