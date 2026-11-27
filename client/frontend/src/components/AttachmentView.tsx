@@ -5,9 +5,10 @@ import type { Attachment } from '../types';
 
 const icon = (name: string) => {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  if (['doc', 'docx'].includes(ext)) return '📝';
-  if (['xls', 'xlsx', 'csv'].includes(ext)) return '📊';
-  if (['ppt', 'pptx'].includes(ext)) return '📽️';
+  if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return '📝';
+  if (['txt', 'log', 'md', 'json', 'xml'].includes(ext)) return '🗒️';
+  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return '📊';
+  if (['ppt', 'pptx', 'odp'].includes(ext)) return '📽️';
   if (['zip', '7z', 'rar'].includes(ext)) return '🗜️';
   if (ext === 'pdf') return '📕';
   return '📄';

@@ -5,6 +5,28 @@ export interface User {
   username: string;
   displayName: string;
   online: boolean;
+  isAdmin: boolean;
+  /** Đang dùng mật khẩu tạm do quản trị đặt: phải đổi trước khi chat. */
+  mustChangePassword?: boolean;
+  /** Tài khoản đã bị vô hiệu hoá (vẫn giữ để hiện tên ở tin nhắn cũ). */
+  disabled?: boolean;
+}
+
+export type AccountStatus = 'pending' | 'active' | 'disabled';
+
+export interface AdminUser extends User {
+  status: AccountStatus;
+  resetRequested: boolean;
+  createdAt: string;
+}
+
+export interface AdminPending {
+  pendingUsers: number;
+  resetRequests: number;
+}
+
+export interface ChannelRef {
+  channelId: number;
 }
 
 export interface Channel {
@@ -12,6 +34,9 @@ export interface Channel {
   type: 'group' | 'dm';
   name: string;
   peerId?: number;
+  /** Người tạo nhóm; 0/không có: #general hoặc nhóm cũ (chỉ quản trị quản lý). */
+  createdBy?: number;
+  memberCount: number;
 }
 
 export interface Attachment {

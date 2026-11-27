@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, baseName, events, formatSize } from '../api';
 import { useStore } from '../store';
+import { IconClip, IconSend, IconX } from './icons';
 
 interface Pending {
   key: string;
@@ -93,17 +94,22 @@ export function Composer({ channelId, placeholder }: { channelId: number; placeh
                 {p.error ? 'lỗi' : p.attachmentId != null ? formatSize(p.total)
                   : p.total ? `${Math.round((p.sent / p.total) * 100)}%` : '…'}
               </span>
-              <button className="ghost small" onClick={() => setPending((ps) => ps.filter((x) => x.key !== p.key))}>✕</button>
+              <button className="icon-btn small-icon" title="Bỏ file này" aria-label="Bỏ file này"
+                      onClick={() => setPending((ps) => ps.filter((x) => x.key !== p.key))}><IconX size={12} /></button>
             </div>
           ))}
         </div>
       )}
       <div className="composer-row">
-        <button className="ghost" onClick={pick} title="Đính kèm file (hoặc kéo-thả vào cửa sổ)">📎</button>
+        <button className="icon-btn" onClick={pick} title="Đính kèm file, ảnh, tài liệu (hoặc kéo-thả vào cửa sổ)"
+                aria-label="Đính kèm file"><IconClip size={20} /></button>
         <textarea ref={inputRef} rows={1} value={text} placeholder={placeholder}
                   onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
-        <button className="primary" onClick={send} disabled={!canSend}>Gửi</button>
+        <button className="send-btn" onClick={send} disabled={!canSend} title="Gửi (Enter)" aria-label="Gửi">
+          <IconSend size={18} />
+        </button>
       </div>
+      <div className="composer-hint muted">Enter để gửi · Shift+Enter xuống dòng · kéo-thả file để đính kèm</div>
     </div>
   );
 }

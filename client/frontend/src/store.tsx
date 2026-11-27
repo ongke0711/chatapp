@@ -1,7 +1,7 @@
 // Trạng thái ứng dụng: Context + useReducer, không dùng thư viện ngoài.
 import { createContext, useContext, useEffect, useReducer, useRef, type Dispatch, type ReactNode } from 'react';
 import { api, events } from './api';
-import type { Channel, ConnStatus, Message, User } from './types';
+import type { AdminPending, Channel, ConnStatus, Message, User } from './types';
 
 export interface State {
   me: User;
@@ -13,31 +13,56 @@ export interface State {
   unread: Record<number, number>;
   conn: ConnStatus;
   toast: string | null;
+  /** Việc chờ quản trị xử lý (chỉ có nghĩa với quản trị). */
+  pending: AdminPending;
+  /** Tăng mỗi khi có admin.pending: trang Quản trị dùng để tự làm mới. */
+  adminTick: number;
 }
 
 export type Action =
   | { type: 'loaded'; users: User[]; channels: Channel[] }
   | { type: 'channelAdded'; channel: Channel }
+  | { type: 'channelUpdated'; channel: Channel }
+  | { type: 'channelRemoved'; id: number }
   | { type: 'select'; id: number }
   | { type: 'history'; channelId: number; messages: Message[]; older: boolean }
   | { type: 'message'; message: Message; countUnread: boolean }
   | { type: 'presence'; userId: number; online: boolean }
   | { type: 'conn'; status: ConnStatus }
+  | { type: 'pending'; pending: AdminPending }
   | { type: 'toast'; text: string | null };
 
 const PAGE = 50;
+
+const isGeneral = (c: Channel) => c.type === 'group' && c.name === 'general';
 
 function reducer(s: State, a: Action): State {
   switch (a.type) {
     case 'loaded': {
       const users: Record<number, User> = {};
       a.users.forEach((u) => (users[u.id] = u));
-      const activeId = s.activeId ?? a.channels.find((c) => c.type === 'group')?.id ?? null;
+      const stillThere = a.channels.some((c) => c.id === s.activeId);
+      const activeId = stillThere ? s.activeId : (a.channels.find(isGeneral) ?? a.channels[0])?.id ?? null;
       return { ...s, users, channels: a.channels, activeId };
     }
     case 'channelAdded':
       if (s.channels.some((c) => c.id === a.channel.id)) return s;
       return { ...s, channels: [...s.channels, a.channel] };
+    case 'channelUpdated':
+      return {
+        ...s,
+        channels: s.channels.map((c) => (c.id === a.channel.id
+          ? { ...c, memberCount: a.channel.memberCount, createdBy: a.channel.createdBy } : c)),
+      };
+    case 'channelRemoved': {
+      const channels = s.channels.filter((c) => c.id !== a.id);
+      const activeId = s.activeId === a.id ? (channels.find(isGeneral) ?? channels[0])?.id ?? null : s.activeId;
+      const messages = { ...s.messages };
+      const unread = { ...s.unread };
+      delete messages[a.id];
+      delete unread[a.id];
+      return { ...s, channels, activeId, messages, unread };
+    }
     case 'select':
       return { ...s, activeId: a.id, unread: { ...s.unread, [a.id]: 0 } };
     case 'history': {
@@ -65,6 +90,8 @@ function reducer(s: State, a: Action): State {
     }
     case 'conn':
       return { ...s, conn: a.status };
+    case 'pending':
+      return { ...s, pending: a.pending, adminTick: s.adminTick + 1 };
     case 'toast':
       return { ...s, toast: a.text };
   }
@@ -86,6 +113,8 @@ interface Ctx {
   selectChannel: (id: number) => void;
   loadOlder: (id: number) => Promise<void>;
   channelTitle: (c: Channel) => string;
+  /** Tải lại danh sách người dùng và kênh. */
+  reload: () => Promise<void>;
 }
 
 const StoreCtx = createContext<Ctx | null>(null);
@@ -96,10 +125,16 @@ export function useStore(): Ctx {
   return c;
 }
 
+/** Người tạo nhóm hoặc quản trị được thêm/bớt thành viên (#general thì không ai). */
+export function canManage(c: Channel, me: User): boolean {
+  if (c.type !== 'group' || c.name === 'general') return false;
+  return me.isAdmin || (!!c.createdBy && c.createdBy === me.id);
+}
+
 export function StoreProvider({ me, children }: { me: User; children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
     me, users: {}, channels: [], activeId: null, messages: {}, hasMore: {}, unread: {},
-    conn: 'connecting', toast: null,
+    conn: 'connecting', toast: null, pending: { pendingUsers: 0, resetRequests: 0 }, adminTick: 0,
   });
   // Ref để handler sự kiện luôn đọc state mới nhất.
   const ref = useRef(state);
@@ -125,11 +160,17 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
     try {
       const [users, channels] = await Promise.all([api.listUsers(), api.listChannels()]);
       dispatch({ type: 'loaded', users, channels });
-      // Sau khi kết nối lại: bổ sung tin bị lỡ của các kênh đã mở.
-      Object.keys(ref.current.messages).forEach((id) => loadHistory(Number(id)));
+      // Sau khi kết nối lại: bổ sung tin bị lỡ của các kênh đã mở (còn là thành viên).
+      const ids = new Set(channels.map((c) => c.id));
+      Object.keys(ref.current.messages).map(Number).filter((id) => ids.has(id)).forEach(loadHistory);
     } catch (e) {
       toast((e as Error).message);
     }
+  };
+
+  const loadPending = () => {
+    if (!me.isAdmin) return;
+    api.adminPending().then((p) => dispatch({ type: 'pending', pending: p })).catch(() => {});
   };
 
   const channelTitle = (c: Channel) => {
@@ -144,10 +185,27 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
       events.onConnStatus((status) => {
         gotEvent = true;
         dispatch({ type: 'conn', status });
-        if (status === 'online') reload();
+        if (status === 'online') {
+          reload();
+          loadPending();
+        }
       }),
       events.onPresence((p) => dispatch({ type: 'presence', userId: p.userId, online: p.online })),
-      events.onChannelNew((c) => dispatch({ type: 'channelAdded', channel: c })),
+      events.onChannelNew((c) => {
+        dispatch({ type: 'channelAdded', channel: c });
+        if (c.type === 'group') toast(`Bạn đã được thêm vào nhóm #${c.name}`);
+      }),
+      events.onChannelRemoved((r) => {
+        const c = ref.current.channels.find((x) => x.id === r.channelId);
+        dispatch({ type: 'channelRemoved', id: r.channelId });
+        if (c) toast(`Bạn không còn ở trong nhóm #${c.name}`);
+      }),
+      events.onChannelMembers((c) => {
+        dispatch({ type: 'channelUpdated', channel: c });
+        // #general thay đổi = có người mới được duyệt hoặc bị vô hiệu hoá.
+        if (c.name === 'general') reload();
+      }),
+      events.onAdminPending((p) => dispatch({ type: 'pending', pending: p })),
       events.onServerError((e) => toast(e.message)),
       events.onMessage((m) => {
         const s = ref.current;
@@ -166,6 +224,7 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
       }),
     ];
     reload();
+    loadPending();
     // Sự kiện conn:status đầu tiên có thể đã phát trước khi đăng ký ở trên
     // (kết nối tới server cục bộ rất nhanh) -> hỏi trạng thái hiện tại.
     // Bỏ qua kết quả nếu trong lúc chờ đã có sự kiện mới hơn.
@@ -196,7 +255,7 @@ export function StoreProvider({ me, children }: { me: User; children: ReactNode 
   };
 
   return (
-    <StoreCtx.Provider value={{ state, dispatch, toast, selectChannel, loadOlder, channelTitle }}>
+    <StoreCtx.Provider value={{ state, dispatch, toast, selectChannel, loadOlder, channelTitle, reload }}>
       {children}
     </StoreCtx.Provider>
   );

@@ -1,35 +1,29 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { api } from '../api';
 import { useStore } from '../store';
 import type { User } from '../types';
+import { AccountDialog } from './AccountDialog';
+import { AdminPanel } from './AdminPanel';
+import { Avatar } from './Avatar';
+import { IconChat, IconHash, IconPlus, IconSettings, IconShield } from './icons';
+import { NewGroupDialog } from './NewGroupDialog';
 
 const connLabel = { online: 'Đã kết nối', connecting: 'Đang kết nối…', offline: 'Mất kết nối' };
 
 export function Sidebar({ onLogout }: { onLogout: () => void }) {
   const { state, dispatch, selectChannel, toast } = useStore();
-  const [adding, setAdding] = useState(false);
-  const [newName, setNewName] = useState('');
+  const [dialog, setDialog] = useState<'group' | 'account' | 'admin' | null>(null);
 
   const groups = state.channels.filter((c) => c.type === 'group');
   const dmByPeer = new Map(state.channels.filter((c) => c.type === 'dm').map((c) => [c.peerId, c]));
-  const people = Object.values(state.users).sort((a, b) => {
-    if (a.id === state.me.id) return -1;
-    if (b.id === state.me.id) return 1;
-    return Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName, 'vi');
-  });
-
-  const createChannel = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const ch = await api.createChannel(newName);
-      dispatch({ type: 'channelAdded', channel: ch });
-      selectChannel(ch.id);
-      setAdding(false);
-      setNewName('');
-    } catch (err) {
-      toast((err as Error).message);
-    }
-  };
+  const people = Object.values(state.users)
+    .filter((u) => !u.disabled || dmByPeer.has(u.id)) // người bị vô hiệu hoá chỉ hiện nếu đã có cuộc trò chuyện
+    .sort((a, b) => {
+      if (a.id === state.me.id) return -1;
+      if (b.id === state.me.id) return 1;
+      return Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName, 'vi');
+    });
+  const pendingTotal = state.pending.pendingUsers + state.pending.resetRequests;
 
   const openDM = async (u: User) => {
     const existing = dmByPeer.get(u.id);
@@ -50,49 +44,59 @@ export function Sidebar({ onLogout }: { onLogout: () => void }) {
 
   return (
     <aside className="sidebar">
-      <div className="me">
-        <div>
-          <div className="me-name">{state.me.displayName}</div>
-          <div className={`conn conn-${state.conn}`}>● {connLabel[state.conn]}</div>
-        </div>
-        <button className="ghost" onClick={onLogout} title="Đăng xuất">Đăng xuất</button>
-      </div>
+      <div className="side-brand"><IconChat size={20} /> Chat nội bộ</div>
 
-      <div className="section">
+      <button className="me" onClick={() => setDialog('account')} title="Tài khoản">
+        <Avatar user={{ ...state.me, online: state.conn === 'online' }} size={36} showStatus />
+        <span className="me-text">
+          <span className="me-name">{state.me.displayName}</span>
+          <span className={`conn conn-${state.conn}`}>{connLabel[state.conn]}</span>
+        </span>
+      </button>
+
+      <nav className="side-scroll">
         <div className="section-title">
-          Kênh
-          <button className="ghost small" onClick={() => setAdding(!adding)} title="Tạo kênh">＋</button>
+          <span>Nhóm</span>
+          <button className="side-icon-btn" onClick={() => setDialog('group')} title="Tạo nhóm mới" aria-label="Tạo nhóm mới">
+            <IconPlus size={16} />
+          </button>
         </div>
-        {adding && (
-          <form onSubmit={createChannel} className="new-channel">
-            <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)}
-                   placeholder="ten-kenh" onKeyDown={(e) => e.key === 'Escape' && setAdding(false)} />
-          </form>
-        )}
         {groups.map((c) => (
-          <button key={c.id} className={`item ${state.activeId === c.id ? 'active' : ''}`}
-                  onClick={() => selectChannel(c.id)}>
-            <span># {c.name}</span>{badge(c.id)}
+          <button key={c.id} className={`item ${state.activeId === c.id ? 'active' : ''}`} onClick={() => selectChannel(c.id)}>
+            <span className="item-main"><span className="item-icon"><IconHash size={16} /></span>{c.name}</span>
+            {badge(c.id)}
           </button>
         ))}
-      </div>
 
-      <div className="section grow">
-        <div className="section-title">Tin nhắn riêng</div>
+        <div className="section-title"><span>Tin nhắn riêng</span></div>
         {people.map((u) => {
           const dm = dmByPeer.get(u.id);
           return (
-            <button key={u.id} className={`item ${dm && state.activeId === dm.id ? 'active' : ''}`}
-                    onClick={() => openDM(u)}>
-              <span>
-                <span className={`dot ${u.online ? 'on' : ''}`} />
-                {u.displayName}{u.id === state.me.id && ' (bạn)'}
+            <button key={u.id} className={`item ${dm && state.activeId === dm.id ? 'active' : ''} ${u.disabled ? 'item-disabled' : ''}`}
+                    onClick={() => openDM(u)} disabled={u.disabled && !dm}>
+              <span className="item-main">
+                <Avatar user={u} size={26} showStatus />
+                <span className="item-name">{u.displayName}{u.id === state.me.id && ' (bạn)'}</span>
               </span>
               {badge(dm?.id)}
             </button>
           );
         })}
+      </nav>
+
+      <div className="side-foot">
+        {state.me.isAdmin && (
+          <button className="foot-btn" onClick={() => setDialog('admin')}>
+            <IconShield size={16} /> Quản trị
+            {pendingTotal > 0 && <span className="badge">{pendingTotal}</span>}
+          </button>
+        )}
+        <button className="foot-btn" onClick={() => setDialog('account')}><IconSettings size={16} /> Tài khoản</button>
       </div>
+
+      {dialog === 'group' && <NewGroupDialog onClose={() => setDialog(null)} />}
+      {dialog === 'account' && <AccountDialog onClose={() => setDialog(null)} onLogout={onLogout} />}
+      {dialog === 'admin' && <AdminPanel onClose={() => setDialog(null)} />}
     </aside>
   );
 }
