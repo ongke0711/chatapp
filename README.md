@@ -95,6 +95,8 @@ make test
 
 Bộ cài nằm ở `dist/ChatNoiBo-windows-{amd64,arm64}-installer.exe`, cài vào Program Files và tạo lối tắt Start Menu/Desktop.
 
+**Mở app macOS chưa ký số:** macOS chặn app tải về chưa được Apple notarize ("Not Opened"). Mỗi máy làm một lần: System Settings → Privacy & Security → **Open Anyway**, hoặc `xattr -dr com.apple.quarantine "/Applications/Chat nội bộ.app"`. Muốn bỏ hẳn bước này cần tài khoản Apple Developer (99 USD/năm) để ký Developer ID và notarize.
+
 **Điền sẵn địa chỉ máy chủ:** truyền `SERVER_URL` khi build client để màn hình đăng nhập có sẵn địa chỉ, nhân viên chỉ cần nhập tài khoản. Người dùng vẫn sửa được ô này, và sau lần đăng nhập đầu, địa chỉ lưu trong `config.json` được ưu tiên.
 
 ```sh
