@@ -3,6 +3,8 @@
 #  - Chép chat-server.exe vào C:\ChatServer (dữ liệu ở C:\ChatServer\data, cài lại vẫn giữ).
 #  - Tạo tài khoản quản trị và (nếu có nhan-vien.csv cạnh file này) tài khoản nhân viên.
 #  - Mở tường lửa cho cổng chat, cho server tự chạy khi bật máy (Task Scheduler, tài khoản SYSTEM).
+#  - Chép công cụ quản lý (bật/tắt/khởi động lại/trạng thái) và tạo lối tắt trên Desktop.
+#  - Tuỳ chọn: không cho máy tự ngủ (máy ngủ = nhân viên mất kết nối).
 #
 # File này phải lưu dạng UTF-8 có BOM để Windows PowerShell 5.1 đọc đúng tiếng Việt.
 
@@ -87,6 +89,16 @@ New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir | Out-Null
 Copy-Item -Force $SourceExe $Exe
 Unblock-File -Path $Exe -ErrorAction SilentlyContinue
 Say "   Đã chép $Exe"
+$Tools = @('quan-ly-may-chu.ps1', 'quan-ly-may-chu.bat', 'bat-may-chu.bat', 'tat-may-chu.bat', 'khoi-dong-lai-may-chu.bat')
+foreach ($t in $Tools) {
+    $src = Join-Path $Here $t
+    if (Test-Path $src) {
+        Copy-Item -Force $src (Join-Path $InstallDir $t)
+        Unblock-File -Path (Join-Path $InstallDir $t) -ErrorAction SilentlyContinue
+    }
+}
+Set-Content -Path (Join-Path $InstallDir 'port.txt') -Value $Port -Encoding ASCII
+Say '   Đã chép công cụ quản lý (bật/tắt/trạng thái máy chủ).'
 
 # ---------- 3. tài khoản quản trị ----------
 Step '3. Tài khoản quản trị'
@@ -140,8 +152,41 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
 Start-ScheduledTask -TaskName $TaskName
 Say "   Đã tạo tác vụ '$TaskName' và khởi động máy chủ."
 
-# ---------- 7. kiểm tra ----------
-Step '7. Kiểm tra'
+# ---------- 7. lối tắt, chế độ ngủ ----------
+Step '7. Lối tắt trên Desktop và chế độ ngủ'
+try {
+    $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+    $shell = New-Object -ComObject WScript.Shell
+    $links = @(
+        @{ Name = 'Máy chủ Chat - Quản lý'; Target = 'quan-ly-may-chu.bat'; Icon = 'imageres.dll,109' },
+        @{ Name = 'Máy chủ Chat - Bật'; Target = 'bat-may-chu.bat'; Icon = 'imageres.dll,101' },
+        @{ Name = 'Máy chủ Chat - Tắt'; Target = 'tat-may-chu.bat'; Icon = 'imageres.dll,100' }
+    )
+    foreach ($l in $links) {
+        $lnk = $shell.CreateShortcut((Join-Path $desktop ($l.Name + '.lnk')))
+        $lnk.TargetPath = Join-Path $InstallDir $l.Target
+        $lnk.WorkingDirectory = $InstallDir
+        $lnk.IconLocation = $l.Icon
+        $lnk.Save()
+    }
+    Say '   Đã tạo lối tắt trên Desktop: Máy chủ Chat - Quản lý / Bật / Tắt.'
+} catch { Say "   Không tạo được lối tắt: $_" Yellow }
+
+Say '   Khi máy chủ ngủ (sleep), mọi nhân viên sẽ bị mất kết nối.'
+if (AskYesNo 'Không cho máy này tự ngủ khi cắm điện (khuyên dùng cho máy chủ)?' $true) {
+    powercfg /change standby-timeout-ac 0 | Out-Null
+    powercfg /change hibernate-timeout-ac 0 | Out-Null
+    try {
+        # Không cho Windows tắt card mạng để tiết kiệm điện (card mạng ảo có thể không hỗ trợ: bỏ qua).
+        Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object {
+            Set-NetAdapterPowerManagement -Name $_.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction SilentlyContinue
+        }
+    } catch { }
+    Say '   Đã tắt chế độ ngủ khi cắm điện.' Green
+}
+
+# ---------- 8. kiểm tra ----------
+Step '8. Kiểm tra'
 $ok = $false
 for ($i = 0; $i -lt 15; $i++) {
     try {
@@ -170,6 +215,10 @@ $info = @(
     'Địa chỉ nhập vào ứng dụng (nút Cài đặt ở màn hình đăng nhập):'
 ) + ($addrs | ForEach-Object { "    $_" }) + @(
     ''
+    'Bật / tắt / khởi động lại / xem trạng thái máy chủ:'
+    '    lối tắt "Máy chủ Chat - Quản lý" trên Desktop (hoặc C:\ChatServer\quan-ly-may-chu.bat).'
+    '    Máy chủ tự chạy mỗi khi bật máy (bật/tắt tính năng này ở mục 4 trong Quản lý).'
+    'Sao lưu: ứng dụng -> Quản trị -> Sao lưu, hoặc mục 5 trong Quản lý (lưu ở C:\ChatServer\sao-luu).'
     'Thêm tài khoản: đăng nhập ứng dụng bằng tài khoản quản trị -> Quản trị -> Tạo tài khoản.'
     'Gỡ cài đặt: chạy go-cai-dat.bat.'
 )
@@ -182,3 +231,4 @@ Say '==============================================' Green
 Say 'Trên máy nhân viên, mở ứng dụng Chat nội bộ, bấm nút Cài đặt (bánh răng) và nhập địa chỉ:' White
 $addrs | ForEach-Object { Say "    $_" White }
 Say "Thông tin này được lưu ở $InstallDir\thong-tin.txt"
+Say 'Bật/tắt máy chủ: dùng lối tắt "Máy chủ Chat - Quản lý" trên Desktop.' White

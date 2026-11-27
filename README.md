@@ -1,4 +1,4 @@
-# Chat nội bộ
+# Gửi tin nhắn nội bộ (Chat nội bộ)
 
 Ứng dụng chat cho mạng nội bộ công ty (không cần internet). Gồm hai phần:
 
@@ -7,11 +7,13 @@
 
 Tính năng:
 
-- **Chat:** nhóm chat có thành viên riêng (người tạo nhóm và quản trị thêm/bớt người, thành viên tự rời được; `#general` gồm mọi người), nhắn riêng 1-1, trạng thái online, số tin chưa đọc, thông báo hệ thống, tự kết nối lại khi rớt mạng.
+- **Chat:** nhóm chat có thành viên riêng (người tạo nhóm và quản trị thêm/bớt người, thành viên tự rời được; kênh mặc định — ban đầu tên `general` — gồm mọi người), nhắn riêng 1-1, trạng thái online, số tin chưa đọc, thông báo hệ thống, tự kết nối lại khi rớt mạng (ping hai chiều, chịu được máy ảo/máy ngủ trả lời chậm).
+- **Nhóm:** tên có dấu và khoảng trắng; quản trị đổi tên mọi nhóm (kể cả kênh mặc định), người tạo đổi tên nhóm của mình.
+- **Xoá tin:** người gửi xoá tin nhắn hoặc từng file đính kèm của mình trong vòng 60 phút; quản trị xoá được mọi lúc. Tin đã xoá hiện "Tin nhắn đã bị xoá", file bị xoá khỏi đĩa máy chủ.
 - **File:** ảnh (có xem trước), txt, log, md, json, csv, Word, Excel, PowerPoint, OpenDocument, PDF, zip/7z/rar; tối đa 100 MB mỗi file; kéo-thả vào cửa sổ.
-- **Tài khoản:** tự đăng ký (chờ quản trị duyệt), quên mật khẩu (gửi yêu cầu, quản trị đặt mật khẩu tạm, người dùng phải đổi khi đăng nhập), đổi mật khẩu.
-- **Quản trị:** duyệt/từ chối đăng ký, tạo tài khoản, đặt lại mật khẩu, vô hiệu hoá tài khoản (tin nhắn cũ được giữ).
-- **Giao diện:** menu xanh dương đậm, khung chat trắng; địa chỉ máy chủ ẩn sau nút Cài đặt ở màn hình đăng nhập và được nhớ cho lần sau.
+- **Tài khoản:** ảnh đại diện (PNG/JPEG/GIF/WebP, máy chủ cắt vuông và thu về 256×256), tự đăng ký (chờ quản trị duyệt), quên mật khẩu (gửi yêu cầu, quản trị đặt mật khẩu tạm, người dùng phải đổi khi đăng nhập), đổi mật khẩu.
+- **Quản trị:** duyệt/từ chối đăng ký, tạo tài khoản, đặt lại mật khẩu, vô hiệu hoá tài khoản (tin nhắn cũ được giữ), **sao lưu / phục hồi** toàn bộ dữ liệu ngay trong ứng dụng.
+- **Giao diện:** 4 bộ màu cho menu (Navy đêm & vàng — mặc định, Lục bảo & champagne, Than chì & xanh hoàng gia, Đỏ rượu vang & vàng hồng), chọn ở Tài khoản → Giao diện; khung chat trắng; địa chỉ máy chủ ẩn sau nút Cài đặt ở màn hình đăng nhập và được nhớ cho lần sau.
 
 ## Cấu trúc
 
@@ -20,8 +22,9 @@ shared/protocol/     kiểu dữ liệu và sự kiện dùng chung cho server v
 server/              chat-server
   internal/store     SQLite (modernc.org/sqlite, không CGO) và migration
   internal/auth      bcrypt, token phiên (DB chỉ lưu SHA-256 của token)
-  internal/hub       quản lý kết nối WebSocket, phát sự kiện, trạng thái online
-  internal/api       REST, upload/download, WebSocket
+  internal/hub       quản lý kết nối WebSocket, phát sự kiện, trạng thái online, ping giữ kết nối
+  internal/api       REST, upload/download, WebSocket, ảnh đại diện, xoá tin, sao lưu/phục hồi
+  internal/backup    tạo/kiểm tra/phục hồi file sao lưu (.zip)
 client/              ứng dụng Wails
   app.go             các method Go mà frontend gọi được, chuyển sự kiện sang frontend
   internal/net       HTTP và WebSocket client (tự kết nối lại)
@@ -76,6 +79,7 @@ make server-windows-package        # dist/chat-server-windows-amd64.zip (bộ c�
 make server-windows-arm64-package  # dist/chat-server-windows-arm64.zip
 make client-windows-arm64          # client/build/bin/ChatNoiBo-arm64.exe (Windows 11 ARM)
 make client-windows-arm64-installer # bộ cài NSIS cho Windows 11 ARM (cần makensis)
+make release                       # mọi gói phát hành: 2 zip server Windows, tar.gz Linux, zip client macOS
 make test
 ```
 
@@ -85,7 +89,18 @@ make test
 make client-mac-universal client-windows-installer SERVER_URL=https://chat.congty.local:8443
 ```
 
-**Cài server trên Windows (bộ cài .bat):** chép `dist/chat-server-windows-amd64.zip` (hoặc bản `arm64`) sang máy chủ, giải nén, sửa `nhan-vien.csv` nếu muốn tạo sẵn tài khoản nhân viên, rồi nhấp đúp `cai-dat.bat`. Script hỏi cổng và tài khoản quản trị, chép chương trình vào `C:\ChatServer`, mở tường lửa, cho server tự chạy khi bật máy (Task Scheduler) và in địa chỉ để nhập vào client. Chạy lại để cập nhật (giữ dữ liệu); `go-cai-dat.bat` để gỡ. Nguồn của bộ cài nằm ở [deploy/windows/](deploy/windows/).
+**Cài server trên Windows (bộ cài .bat):** chép `dist/chat-server-windows-amd64.zip` (hoặc bản `arm64`) sang máy chủ, giải nén, sửa `nhan-vien.csv` nếu muốn tạo sẵn tài khoản nhân viên, rồi nhấp đúp `cai-dat.bat`. Script hỏi cổng và tài khoản quản trị, chép chương trình vào `C:\ChatServer`, mở tường lửa, cho server tự chạy khi bật máy (Task Scheduler, không cần đăng nhập Windows), tuỳ chọn tắt chế độ ngủ, tạo lối tắt trên Desktop và in địa chỉ để nhập vào client. Chạy lại để cập nhật (giữ dữ liệu); `go-cai-dat.bat` để gỡ. Nguồn của bộ cài nằm ở [deploy/windows/](deploy/windows/).
+
+**Bật/tắt máy chủ Windows:** lối tắt trên Desktop (bản gốc ở `C:\ChatServer`):
+
+| Lối tắt / file | Việc làm |
+|---|---|
+| Máy chủ Chat - Quản lý (`quan-ly-may-chu.bat`) | xem trạng thái và địa chỉ; bật, tắt, khởi động lại; bật/tắt tự chạy khi bật máy; sao lưu vào `C:\ChatServer\sao-luu`; xem log |
+| Máy chủ Chat - Bật (`bat-may-chu.bat`) | bật máy chủ |
+| Máy chủ Chat - Tắt (`tat-may-chu.bat`) | tắt máy chủ |
+| `khoi-dong-lai-may-chu.bat` | khởi động lại |
+
+Máy chủ chạy trong máy ảo trên Mac (VMware Fusion/Parallels): dùng mạng **Bridged**, tắt tạm dừng máy ảo khi không dùng và không cho Mac tự ngủ; xem `HUONG-DAN.txt` trong gói cài.
 
 **Cài server trên Linux (systemd):** chép `dist/chat-server-linux-amd64.tar.gz` lên máy chủ rồi chạy:
 
@@ -110,10 +125,12 @@ Các lệnh của server:
 | `chat-server passwd -u <user> -p <mật khẩu mới>` | đổi mật khẩu và hủy các phiên đăng nhập cũ |
 | `chat-server setadmin -u <user> [-off]` | cấp (hoặc bỏ) quyền quản trị; dùng khi nâng cấp từ bản cũ chưa có quản trị |
 | `chat-server import -csv nhan-vien.csv` | tạo hàng loạt tài khoản; mỗi dòng `username,tên hiển thị,mật khẩu`, dòng tiêu đề bắt đầu bằng `username` được bỏ qua |
+| `chat-server backup [-out file.zip]` | sao lưu (chạy được khi server đang chạy) |
+| `chat-server restore -in file.zip` | phục hồi khi server **đã tắt**; dữ liệu cũ chuyển vào `data/before-restore-<thời gian>/` |
 
 Mọi lệnh đều nhận `-data <thư mục>` (mặc định `./data`).
 
-**Sao lưu:** chép cả thư mục `data/` (gồm `chat.db`, `chat.db-wal` và `uploads/`). Nên dừng server trước khi chép, hoặc dùng `sqlite3 chat.db ".backup backup.db"`.
+**Sao lưu / phục hồi:** quản trị mở Quản trị → Sao lưu trong ứng dụng: "Sao lưu ngay" tải về một file `.zip` (`manifest.json`, bản chụp `chat.db`, thư mục `uploads/`); "Phục hồi" gửi file đó lên, máy chủ kiểm tra (zip hợp lệ, `integrity_check`, phiên bản schema không mới hơn máy chủ), thay dữ liệu, giữ bản cũ trong `data/before-restore-<thời gian>/` và ngắt mọi kết nối để client tải lại. Ngoài ứng dụng thì dùng lệnh `backup`/`restore` ở trên.
 
 ## Triển khai trong mạng nội bộ
 
@@ -122,7 +139,8 @@ Mọi lệnh đều nhận `-data <thư mục>` (mặc định `./data`).
 - **HTTPS (nên bật):** cấp chứng chỉ từ CA nội bộ rồi chạy `-tls-cert server.crt -tls-key server.key`. Client sẽ tin chứng chỉ nếu CA đã được cài vào máy (qua GPO hoặc Keychain). Nếu chưa cài, điền đường dẫn file CA vào `caFile` trong file cấu hình client:
   - macOS: `~/Library/Application Support/chatapp/config.json`
   - Windows: `%APPDATA%\chatapp\config.json`
-- **Chạy như dịch vụ:** Linux dùng `deploy/install.sh` (xem mục trên, unit mẫu ở `deploy/chat-server.service`). Windows dùng NSSM hoặc `sc create`.
+- **Chạy như dịch vụ:** Linux dùng `deploy/install.sh` (xem mục trên, unit mẫu ở `deploy/chat-server.service`; bật/tắt bằng `sudo systemctl start|stop|restart chat-server`, tự chạy bằng `systemctl enable`). Windows dùng bộ cài `.bat` (Task Scheduler).
+- **Rớt kết nối:** server ping mỗi 25 s và chỉ ngắt khi 2 lần liền không có pong (chờ tối đa 30 s mỗi lần); client cũng ping mỗi 20 s và kết nối lại ngay. Log server ghi `ws đóng ... lý do=...` cho mỗi lần ngắt. Bản macOS tắt App Nap (`NSAppSleepDisabled`).
 
 ## Giao thức
 
@@ -137,6 +155,11 @@ REST (header `Authorization: Bearer <token>`):
 | GET | `/api/me`, `/api/users`, `/api/channels` | |
 | POST | `/api/me/password` | `{oldPassword,newPassword}` |
 | POST | `/api/channels` | `{name,memberIds}` tạo nhóm gồm người tạo và người được chọn |
+| PATCH | `/api/channels/{id}` | `{name}` đổi tên nhóm (quản trị: mọi nhóm; người tạo: nhóm của mình) |
+| DELETE | `/api/messages/{id}` | xoá tin (người gửi trong 60 phút, quản trị mọi lúc) |
+| DELETE | `/api/messages/{id}/attachments/{attId}` | bỏ một file khỏi tin (cùng quyền như trên) |
+| POST/DELETE | `/api/me/avatar` | đặt (multipart, field `file`, ≤ 5 MB) / gỡ ảnh đại diện |
+| GET | `/api/avatars/{userId}` | ảnh đại diện PNG 256×256 |
 | GET/POST | `/api/channels/{id}/members` | danh sách / thêm thành viên `{userIds}` (người tạo hoặc quản trị) |
 | DELETE | `/api/channels/{id}/members/{userId}` | bớt người, hoặc tự rời nhóm |
 | POST | `/api/dm/{userId}` | lấy hoặc tạo kênh nhắn riêng |
@@ -149,14 +172,16 @@ REST (header `Authorization: Bearer <token>`):
 | POST | `/api/admin/users/{id}/approve` | duyệt tài khoản chờ |
 | POST | `/api/admin/users/{id}/password` | `{password}` đặt mật khẩu tạm (người dùng phải đổi) |
 | DELETE | `/api/admin/users/{id}` | từ chối tài khoản chờ, hoặc vô hiệu hoá tài khoản đang dùng |
+| GET | `/api/admin/backup` | tải file sao lưu `.zip` |
+| POST | `/api/admin/restore` | multipart, field `file`: phục hồi từ file sao lưu |
 
 Khi đang dùng mật khẩu tạm, mọi API chat và `/ws` trả 403 cho tới khi đổi mật khẩu. `/api/login`, `/api/register`, `/api/password-reset` giới hạn 20 lần/phút mỗi IP.
 
-WebSocket dùng gói `{type, data}`. Client gửi `message.send`. Server gửi `message.new`, `presence`, `channel.new`, `channel.removed` (bị bớt khỏi nhóm), `channel.members` (số thành viên đổi), `admin.pending` (chỉ quản trị: có đăng ký hoặc yêu cầu đặt lại mật khẩu mới) và `error`. Muốn gửi file kèm tin nhắn thì upload trước, sau đó gửi `message.send` kèm `attachmentIds`.
+WebSocket dùng gói `{type, data}`. Client gửi `message.send`. Server gửi `message.new`, `presence`, `channel.new`, `channel.removed` (bị bớt khỏi nhóm), `channel.members` (số thành viên đổi), `channel.updated` (đổi tên nhóm), `message.updated` (tin bị xoá hoặc bỏ bớt file), `user.updated` (đổi ảnh đại diện), `admin.pending` (chỉ quản trị: có đăng ký hoặc yêu cầu đặt lại mật khẩu mới) và `error`. Muốn gửi file kèm tin nhắn thì upload trước, sau đó gửi `message.send` kèm `attachmentIds`.
 
 ## Bước tiếp theo (chưa có trong bản khung)
 
-- Sửa/xóa tin nhắn, reaction, trả lời theo luồng
+- Sửa tin nhắn, reaction, trả lời theo luồng
 - Tìm kiếm tin nhắn (SQLite FTS5)
 - Trạng thái đã đọc đồng bộ giữa các máy (hiện số chưa đọc chỉ lưu ở client)
 - Đăng nhập bằng Active Directory/LDAP

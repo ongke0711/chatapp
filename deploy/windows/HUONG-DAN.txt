@@ -5,11 +5,40 @@ CÀI ĐẶT MÁY CHỦ CHAT NỘI BỘ TRÊN WINDOWS
    Lưu lại dạng UTF-8. Xoá file này nếu không muốn tạo sẵn tài khoản;
    nhân viên có thể tự đăng ký trong ứng dụng và quản trị duyệt.
 2. Nhấp đúp cai-dat.bat, chọn Yes khi Windows hỏi quyền quản trị.
-3. Làm theo câu hỏi: cổng (Enter = 8443), tên và mật khẩu quản trị.
+3. Làm theo câu hỏi: cổng (Enter = 8443), tên và mật khẩu quản trị,
+   có cho máy tự ngủ hay không (nên chọn KHÔNG cho ngủ).
 4. Cuối cùng màn hình hiện địa chỉ, ví dụ http://192.168.1.25:8443.
-   Trên máy nhân viên: mở ứng dụng Chat nội bộ, bấm nút Cài đặt (bánh răng)
+   Trên máy nhân viên: mở ứng dụng, bấm nút Cài đặt (bánh răng)
    ở màn hình đăng nhập và nhập địa chỉ này.
 
-Máy chủ tự chạy mỗi khi bật máy. Dữ liệu ở C:\ChatServer\data (nên sao lưu).
+BẬT / TẮT MÁY CHỦ
+- Máy chủ TỰ CHẠY mỗi khi bật máy, không cần đăng nhập Windows.
+- Trên Desktop có 3 lối tắt (cũng có trong C:\ChatServer):
+    "Máy chủ Chat - Quản lý"  xem trạng thái, bật, tắt, khởi động lại,
+                              bật/tắt tự chạy khi bật máy, sao lưu, xem log
+    "Máy chủ Chat - Bật"      bật máy chủ
+    "Máy chủ Chat - Tắt"      tắt máy chủ
+  Windows sẽ hỏi quyền quản trị, chọn Yes.
+
+SAO LƯU
+- Trong ứng dụng: đăng nhập tài khoản quản trị -> Quản trị -> Sao lưu.
+- Hoặc "Máy chủ Chat - Quản lý" -> mục 5 (lưu ở C:\ChatServer\sao-luu).
+- Chép file sao lưu sang ổ khác hoặc USB. Phục hồi: Quản trị -> Sao lưu ->
+  Phục hồi từ bản sao lưu.
+
+KHI NHÂN VIÊN HAY BỊ "MẤT KẾT NỐI"
+- Máy chủ không được ngủ: Settings -> System -> Power -> Sleep: Never.
+- Nếu máy chủ là MÁY ẢO trên Mac (VMware Fusion, Parallels):
+    * Card mạng máy ảo chọn "Bridged" (Kết nối cầu) thay vì NAT/Shared,
+      để máy nhân viên kết nối thẳng tới địa chỉ IP của máy ảo.
+    * Tắt chế độ tạm dừng máy ảo khi không dùng (VMware: Settings ->
+      General -> bỏ "Pause/Suspend when inactive"; Parallels: Options ->
+      Optimization -> tắt "Pause Windows when possible").
+    * Trên Mac: System Settings -> Lock Screen / Energy: không cho Mac
+      tự ngủ khi màn hình tắt (máy Mac ngủ thì máy ảo cũng dừng).
+- Xem log ở C:\ChatServer\server.log: dòng "ws đóng ... lý do=..." cho
+  biết vì sao một kết nối bị ngắt.
+
+Dữ liệu ở C:\ChatServer\data.
 Cài lại (bản mới) bằng cách chạy cai-dat.bat lần nữa: dữ liệu được giữ nguyên.
 Gỡ cài đặt: chạy go-cai-dat.bat.

@@ -9,7 +9,7 @@ CLIENT_LDFLAGS := -ldflags "-X main.defaultServerURL=$(SERVER_URL)"
 .PHONY: all server server-linux server-linux-arm64 server-windows server-windows-arm64 server-bundle \
 	server-windows-package server-windows-arm64-package \
 	client client-mac-universal client-windows client-windows-installer \
-	client-windows-arm64 client-windows-arm64-installer dev run-server test clean
+	client-windows-arm64 client-windows-arm64-installer release dev run-server test clean
 
 all: server-linux server-windows client client-windows
 
@@ -31,7 +31,7 @@ server-bundle: server-linux
 	cp deploy/install.sh deploy/chat-server.service deploy/chat-server.env $(DIST)/bundle/chat-server/
 	chmod +x $(DIST)/bundle/chat-server/install.sh $(DIST)/bundle/chat-server/chat-server
 	COPYFILE_DISABLE=1 tar -C $(DIST)/bundle -czf $(DIST)/chat-server-linux-amd64.tar.gz chat-server
-	rm -rf $(DIST)/bundle
+	rm -rf $(DIST)/bundle $(DIST)/chat-server-linux-amd64
 
 server-windows:
 	cd server && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../$(DIST)/chat-server-windows-amd64.exe .
@@ -48,7 +48,7 @@ server-windows-package: server-windows
 server-windows-arm64-package: server-windows-arm64
 	$(call win_package,arm64)
 
-# win_package(arch): chép exe + deploy/windows vào dist/pkg-<arch>/ (ghi đè, không xoá thư mục);
+# win_package(arch): chép exe + deploy/windows vào thư mục tạm dist/pkg-<arch>/, nén zip rồi xoá thư mục tạm;
 # file văn bản đổi sang CRLF, .ps1/.csv/.txt thêm BOM UTF-8 để PowerShell 5.1, Notepad,
 # Excel đọc đúng tiếng Việt.
 define win_package
@@ -61,6 +61,7 @@ define win_package
 	done
 	rm -f $(DIST)/chat-server-windows-$(1).zip
 	cd $(DIST)/pkg-$(1) && COPYFILE_DISABLE=1 zip -qrX ../chat-server-windows-$(1).zip chat-server-windows-$(1)
+	rm -rf $(DIST)/pkg-$(1) $(DIST)/chat-server-windows-$(1).exe
 	@echo "Đã tạo $(DIST)/chat-server-windows-$(1).zip"
 endef
 
@@ -93,6 +94,10 @@ client-windows-arm64:
 # Bộ cài NSIS cho Windows 11 ARM (cần cài makensis)
 client-windows-arm64-installer:
 	cd client && wails build -platform windows/arm64 -nsis $(CLIENT_LDFLAGS)
+
+# Mọi gói phát hành vào dist/: server Windows (x64, ARM64), Linux, client macOS universal.
+release: server-windows-package server-windows-arm64-package server-bundle client-mac-universal
+	@ls -lh $(DIST)
 
 dev:
 	cd client && wails dev
