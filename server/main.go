@@ -1,6 +1,7 @@
 // chat-server: máy chủ chat nội bộ.
 //
-//	chat-server [serve] [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f]
+//	chat-server [serve] [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f | -http]
+//	chat-server cert     [-renew] [-data ./data]               (in mã xác nhận chứng chỉ tự ký)
 //	chat-server useradd  -u <username> -p <mật khẩu> [-name "Tên hiển thị"] [-admin] [-data ./data]
 //	chat-server passwd   -u <username> -p <mật khẩu mới> [-data ./data]
 //	chat-server setadmin -u <username> [-off] [-data ./data]
@@ -30,6 +31,7 @@ import (
 	"chatapp/server/internal/backup"
 	"chatapp/server/internal/hub"
 	"chatapp/server/internal/store"
+	"chatapp/server/internal/tlscert"
 	"chatapp/shared/protocol"
 )
 
@@ -55,8 +57,10 @@ func main() {
 		err = backupCmd(args)
 	case "restore":
 		err = restoreCmd(args)
+	case "cert":
+		err = certCmd(args)
 	default:
-		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd | setadmin | import | backup | restore)", cmd)
+		err = fmt.Errorf("lệnh không hợp lệ %q (serve | useradd | passwd | setadmin | import | backup | restore | cert)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lỗi:", err)
@@ -76,9 +80,15 @@ func serve(args []string) error {
 	addr := fs.String("addr", ":8443", "địa chỉ lắng nghe")
 	dataDir := fs.String("data", "./data", "thư mục dữ liệu (chat.db, uploads/)")
 	maxMB := fs.Int64("max-upload-mb", protocol.DefaultMaxUpload>>20, "dung lượng tối đa mỗi file (MB)")
-	cert := fs.String("tls-cert", "", "file chứng chỉ TLS (PEM); bỏ trống = HTTP")
+	cert := fs.String("tls-cert", "", "file chứng chỉ TLS (PEM); bỏ trống = tự tạo chứng chỉ tự ký trong <data>/tls")
 	key := fs.String("tls-key", "", "file khóa TLS (PEM)")
+	plain := fs.Bool("http", false, "chạy HTTP không mã hoá (chỉ nên dùng khi thử nghiệm)")
 	fs.Parse(args)
+
+	certFile, keyFile, fingerprint, err := tlsFiles(*dataDir, *cert, *key, *plain)
+	if err != nil {
+		return err
+	}
 
 	st, err := openStore(*dataDir)
 	if err != nil {
@@ -142,16 +152,14 @@ func serve(args []string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		scheme := "http"
-		if *cert != "" {
-			scheme = "https"
-		}
-		slog.Info("chat-server đang chạy", "addr", *addr, "scheme", scheme, "data", *dataDir, "maxUploadMB", *maxMB)
-		if *cert != "" {
-			errCh <- httpSrv.ListenAndServeTLS(*cert, *key)
-		} else {
+		if *plain {
+			slog.Warn("chat-server đang chạy HTTP KHÔNG mã hoá", "addr", *addr, "data", *dataDir, "maxUploadMB", *maxMB)
 			errCh <- httpSrv.ListenAndServe()
+			return
 		}
+		slog.Info("chat-server đang chạy", "addr", *addr, "scheme", "https", "data", *dataDir, "maxUploadMB", *maxMB,
+			"cert", certFile, "fingerprint", fingerprint)
+		errCh <- httpSrv.ListenAndServeTLS(certFile, keyFile)
 	}()
 
 	select {
@@ -389,5 +397,63 @@ func restoreCmd(args []string) error {
 	}
 	fmt.Printf("Đã phục hồi bản sao lưu lúc %s. Dữ liệu cũ được giữ ở %s\n", m.CreatedAt.Local().Format("02/01/2006 15:04"), old)
 	fmt.Println("Lưu ý: nếu server đang chạy, hãy khởi động lại server.")
+	return nil
+}
+
+// tlsFiles chọn chứng chỉ cho serve: file người dùng chỉ định, hoặc chứng chỉ tự
+// ký trong <data>/tls (tạo nếu chưa có). plain=true: chạy HTTP, không cần chứng chỉ.
+func tlsFiles(dataDir, cert, key string, plain bool) (certFile, keyFile, fingerprint string, err error) {
+	if plain {
+		if cert != "" || key != "" {
+			return "", "", "", errors.New("-http không dùng cùng -tls-cert/-tls-key")
+		}
+		return "", "", "", nil
+	}
+	if (cert == "") != (key == "") {
+		return "", "", "", errors.New("-tls-cert và -tls-key phải đi cùng nhau")
+	}
+	if cert == "" {
+		var created bool
+		cert, key, created, err = tlscert.Ensure(filepath.Join(dataDir, "tls"))
+		if err != nil {
+			return "", "", "", fmt.Errorf("tạo chứng chỉ tự ký: %w", err)
+		}
+		if created {
+			slog.Info("đã tạo chứng chỉ tự ký", "cert", cert)
+		}
+	}
+	c, err := tlscert.Load(cert)
+	if err != nil {
+		return "", "", "", err
+	}
+	return cert, key, tlscert.Fingerprint(c), nil
+}
+
+// certCmd in mã xác nhận (fingerprint) của chứng chỉ tự ký, tạo nếu chưa có.
+// -renew tạo khoá mới: mọi client sẽ phải xác nhận lại.
+func certCmd(args []string) error {
+	fs := flag.NewFlagSet("cert", flag.ExitOnError)
+	dataDir := fs.String("data", "./data", "thư mục dữ liệu")
+	renew := fs.Bool("renew", false, "tạo chứng chỉ và khoá mới (client phải xác nhận lại)")
+	certPath := fs.String("tls-cert", "", "in mã xác nhận của file chứng chỉ này thay cho chứng chỉ tự ký")
+	fs.Parse(args)
+
+	path := *certPath
+	if path == "" {
+		dir := filepath.Join(*dataDir, "tls")
+		if *renew {
+			if err := tlscert.Generate(dir); err != nil {
+				return err
+			}
+		} else if _, _, _, err := tlscert.Ensure(dir); err != nil {
+			return err
+		}
+		path, _ = tlscert.Paths(dir)
+	}
+	c, err := tlscert.Load(path)
+	if err != nil {
+		return err
+	}
+	fmt.Println(tlscert.Fingerprint(c))
 	return nil
 }

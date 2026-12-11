@@ -19,6 +19,32 @@ $PortFile   = Join-Path $InstallDir 'port.txt'
 $BackupDir  = Join-Path $InstallDir 'sao-luu'
 $TaskName   = 'ChatNoiBo-Server'
 
+# Máy chủ chạy HTTPS với chứng chỉ tự ký. Script chỉ gọi /api/health trên chính máy
+# này (127.0.0.1) nên bỏ kiểm tra chứng chỉ cho các request của script; bật TLS 1.2
+# vì Windows PowerShell 5.1 mặc định có thể chỉ dùng TLS 1.0.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+
+# Máy chủ có trả lời ở cổng $port không (HTTPS, hoặc HTTP nếu chạy với -http).
+function Test-ServerHealth([string]$port) {
+    foreach ($scheme in 'https', 'http') {
+        try {
+            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "$($scheme)://127.0.0.1:$port/api/health"
+            if ($r.StatusCode -eq 200) { return $true }
+        } catch { }
+    }
+    return $false
+}
+
+# Mã xác nhận chứng chỉ (tạo chứng chỉ tự ký nếu chưa có); nhân viên so mã này
+# khi ứng dụng hỏi lúc kết nối lần đầu.
+function Get-Fingerprint {
+    $ErrorActionPreference = 'Continue'
+    $fp = & $Exe cert -data $DataDir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $fp) { return ([string]$fp).Trim() }
+    return ''
+}
+
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 
 if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
@@ -27,12 +53,7 @@ if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) 
 }
 $Port = if (Test-Path $PortFile) { (Get-Content $PortFile -TotalCount 1).Trim() } else { '8443' }
 
-function Test-Health {
-    try {
-        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$Port/api/health"
-        return $r.StatusCode -eq 200
-    } catch { return $false }
-}
+function Test-Health { return Test-ServerHealth $Port }
 
 function Wait-Health([bool]$want, [int]$seconds = 15) {
     for ($i = 0; $i -lt $seconds; $i++) {
@@ -71,7 +92,9 @@ function Show-Status {
     $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
         Select-Object -ExpandProperty IPAddress
-    foreach ($ip in $ips) { Say "  Địa chỉ cho ứng dụng : http://$($ip):$Port" }
+    foreach ($ip in $ips) { Say "  Địa chỉ cho ứng dụng : https://$($ip):$Port" }
+    $fp = Get-Fingerprint
+    if ($fp) { Say "  Mã xác nhận : $fp" }
     Say "  Dữ liệu    : $DataDir"
     Say '==========================================' White
     return $auto

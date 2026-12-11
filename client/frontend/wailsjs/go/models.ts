@@ -1,5 +1,25 @@
 export namespace main {
 	
+	export class ServerCert {
+	    url: string;
+	    https: boolean;
+	    fingerprint: string;
+	    trusted: boolean;
+	    changed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerCert(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.https = source["https"];
+	        this.fingerprint = source["fingerprint"];
+	        this.trusted = source["trusted"];
+	        this.changed = source["changed"];
+	    }
+	}
 	export class Settings {
 	    serverUrl: string;
 	    username: string;

@@ -7,7 +7,10 @@ package ops
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +23,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"chatapp/shared/certfp"
 )
 
 const (
@@ -75,6 +80,7 @@ type Status struct {
 	Autostart     bool     `json:"autostart"`     // tác vụ đang bật
 	Port          int      `json:"port"`          //
 	Addresses     []string `json:"addresses"`     // địa chỉ để nhập vào ứng dụng
+	Fingerprint   string   `json:"fingerprint"`   // mã xác nhận chứng chỉ HTTPS, "" nếu chưa có
 	Dir           string   `json:"dir"`           //
 	PackageExe    bool     `json:"packageExe"`    // có chat-server.exe cạnh trình quản lý (gói cài)
 	FromInstall   bool     `json:"fromInstall"`   // trình quản lý đang chạy từ thư mục cài
@@ -96,19 +102,56 @@ func (o *Ops) Port() int {
 	return p
 }
 
-// Healthy cho biết máy chủ có đang trả lời ở cổng port không.
+// localHTTP gọi máy chủ trên chính máy này. Máy chủ dùng chứng chỉ tự ký và chỉ
+// được gọi qua 127.0.0.1 để kiểm tra sống/chết, nên bỏ kiểm tra chứng chỉ.
+var localHTTP = &http.Client{
+	Timeout: 2 * time.Second,
+	Transport: &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // chỉ 127.0.0.1
+	},
+}
+
+// Healthy cho biết máy chủ có đang trả lời ở cổng port không (HTTPS, hoặc HTTP
+// nếu máy chủ chạy với -http).
 func (o *Ops) Healthy(port int) bool {
 	c := o.HTTP
 	if c == nil {
-		c = &http.Client{Timeout: 2 * time.Second}
+		c = localHTTP
 	}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health", port))
+	for _, scheme := range []string{"https", "http"} {
+		resp, err := c.Get(fmt.Sprintf("%s://127.0.0.1:%d/api/health", scheme, port))
+		if err != nil {
+			continue
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return true
+		}
+	}
+	return false
+}
+
+// CertFile là chứng chỉ tự ký chat-server tạo trong thư mục dữ liệu.
+func (o *Ops) CertFile() string { return filepath.Join(o.DataDir(), "tls", "server.crt") }
+
+// Fingerprint đọc mã xác nhận chứng chỉ HTTPS của máy chủ ("" nếu chưa có).
+// Nhân viên so mã này khi ứng dụng hỏi lúc kết nối lần đầu.
+func (o *Ops) Fingerprint() string {
+	b, err := os.ReadFile(o.CertFile())
 	if err != nil {
-		return false
+		return ""
 	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode == http.StatusOK
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return ""
+	}
+	c, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return ""
+	}
+	return certfp.Of(c)
 }
 
 // TaskState trả về Ready | Running | Disabled | None (chưa có tác vụ).
@@ -133,6 +176,7 @@ func (o *Ops) Status() Status {
 	st.HasData = fileExists(filepath.Join(o.DataDir(), "chat.db"))
 	st.Running = o.Healthy(st.Port)
 	st.Addresses = Addresses(st.Port)
+	st.Fingerprint = o.Fingerprint()
 	st.PackageExe = o.PackageDir != "" && fileExists(filepath.Join(o.PackageDir, ServerExe))
 	st.FromInstall = o.PackageDir != "" && samePath(o.PackageDir, o.Dir)
 	if st.FromInstall {
@@ -142,7 +186,7 @@ func (o *Ops) Status() Status {
 	return st
 }
 
-// Addresses liệt kê địa chỉ IPv4 trong mạng (bỏ loopback, link-local).
+// Addresses liệt kê địa chỉ https:// theo IPv4 trong mạng (bỏ loopback, link-local).
 func Addresses(port int) []string {
 	out := []string{}
 	ifaces, _ := net.Interfaces()
@@ -160,7 +204,7 @@ func Addresses(port int) []string {
 			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 				continue
 			}
-			out = append(out, fmt.Sprintf("http://%s:%d", ip, port))
+			out = append(out, fmt.Sprintf("https://%s:%d", ip, port))
 		}
 	}
 	return out

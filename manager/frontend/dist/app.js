@@ -101,6 +101,9 @@ function render() {
     ul.append(li);
   });
 
+  $('fp-box').classList.toggle('hidden', !s.fingerprint);
+  $('fingerprint').textContent = s.fingerprint || '';
+
   // cài đặt
   const canInstall = s.packageExe;
   $('install-form').classList.toggle('hidden', !canInstall);

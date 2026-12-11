@@ -11,9 +11,15 @@ CÀI ĐẶT MÁY CHỦ CHAT NỘI BỘ TRÊN WINDOWS
    DỰ PHÒNG (nếu QuanLyMayChu.exe không mở được, vd. máy thiếu WebView2):
    vào thư mục du-phong-bat, nhấp đúp cai-dat.bat và trả lời câu hỏi;
    bật/tắt bằng quan-ly-may-chu.bat, gỡ bằng go-cai-dat.bat.
-4. Cuối cùng màn hình hiện địa chỉ, ví dụ http://192.168.1.25:8443.
+4. Cuối cùng màn hình hiện địa chỉ, ví dụ https://192.168.1.25:8443,
+   và MÃ XÁC NHẬN (16 nhóm chữ số, ví dụ DFEA 19BB ...).
    Trên máy nhân viên: mở ứng dụng, bấm nút Cài đặt (bánh răng)
-   ở màn hình đăng nhập và nhập địa chỉ này.
+   ở màn hình đăng nhập và nhập địa chỉ này. Lần đầu ứng dụng hiện
+   mã xác nhận: so với mã trên máy chủ, trùng thì bấm "Tin cậy".
+   Mã được ghi trong C:\ChatServer\thong-tin.txt và hiện trong
+   trình quản lý (Trạng thái -> Địa chỉ cho ứng dụng).
+   Nếu ứng dụng báo "chứng chỉ đã thay đổi" mà máy chủ không vừa
+   cài lại: KHÔNG bấm tin cậy, báo người quản trị.
 
 BẬT / TẮT MÁY CHỦ
 - Máy chủ TỰ CHẠY mỗi khi bật máy, không cần đăng nhập Windows.

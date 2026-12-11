@@ -131,8 +131,11 @@ func (o *Ops) Install(opt InstallOptions) error {
 		o.logf("warn", "   Không mở được tường lửa: %s", strings.TrimSpace(out))
 	}
 
-	// 6. tự chạy khi bật máy
-	o.logf("info", "6/8 Cho máy chủ tự chạy khi bật máy (Task Scheduler)…")
+	// 6. tự chạy khi bật máy (tạo trước chứng chỉ HTTPS tự ký để in mã xác nhận)
+	o.logf("info", "6/8 Tạo chứng chỉ HTTPS, cho máy chủ tự chạy khi bật máy (Task Scheduler)…")
+	if out, err := o.Run.Run(o.Exe(), "cert", "-data", o.DataDir()); err != nil {
+		o.logf("warn", "   Không tạo được chứng chỉ HTTPS (máy chủ sẽ tự tạo khi chạy): %s", strings.TrimSpace(out))
+	}
 	xmlPath := filepath.Join(os.TempDir(), "chatnoibo-task.xml")
 	if err := os.WriteFile(xmlPath, utf16File(TaskXML(o.Exe(), o.DataDir(), o.LogFile(), opt.Port)), 0o644); err != nil {
 		return err
@@ -164,6 +167,10 @@ func (o *Ops) Install(opt InstallOptions) error {
 	o.logf("ok", "CÀI ĐẶT XONG. Trên máy nhân viên, nhập một trong các địa chỉ sau vào ứng dụng:")
 	for _, a := range Addresses(opt.Port) {
 		o.logf("ok", "   %s", a)
+	}
+	if fp := o.Fingerprint(); fp != "" {
+		o.logf("ok", "Lần đầu kết nối, ứng dụng hiện mã xác nhận; nhân viên so với mã này rồi bấm Tin cậy:")
+		o.logf("ok", "   %s", fp)
 	}
 	return nil
 }
@@ -262,6 +269,9 @@ func (o *Ops) writeInfo(port int) {
 	}
 	for _, a := range Addresses(port) {
 		lines = append(lines, "    "+a)
+	}
+	if fp := o.Fingerprint(); fp != "" {
+		lines = append(lines, "Mã xác nhận (ứng dụng hỏi khi kết nối lần đầu, nhân viên so mã này rồi bấm Tin cậy):", "    "+fp)
 	}
 	lines = append(lines, "",
 		"Bật / tắt / sao lưu / gỡ cài đặt: mở lối tắt \""+ShortcutName+"\" trên Desktop ("+filepath.Join(o.Dir, ManagerExe)+").",

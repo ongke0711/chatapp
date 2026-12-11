@@ -150,6 +150,14 @@ export function SendMessage(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SendMessage'](arg1, arg2, arg3, arg4);
 }
 
+export function ServerCertificate(arg1) {
+  return window['go']['main']['App']['ServerCertificate'](arg1);
+}
+
+export function TrustServer(arg1, arg2) {
+  return window['go']['main']['App']['TrustServer'](arg1, arg2);
+}
+
 export function UploadFile(arg1, arg2) {
   return window['go']['main']['App']['UploadFile'](arg1, arg2);
 }

@@ -80,6 +80,8 @@ h3 { margin: 0 0 4px; font-size: 14.5px; }
 .hero-actions .btn { white-space: nowrap; }
 
 .addr { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fp { display: block; font-size: 12.5px; word-spacing: 3px; background: var(--bg-soft); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; user-select: all; }
+#fp-box { margin-top: 10px; }
 .addr li .btn { white-space: nowrap; flex-shrink: 0; }
 .addr li { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-soft); border-radius: 8px; padding: 4px 4px 4px 10px; }
 code { font-family: Consolas, "SF Mono", monospace; font-size: 13px; user-select: text; }

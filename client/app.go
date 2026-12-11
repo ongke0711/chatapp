@@ -137,16 +137,13 @@ func (a *App) GetSettings() Settings {
 
 // Login đăng nhập, lưu token và mở kết nối realtime.
 func (a *App) Login(serverURL, username, password string) (protocol.User, error) {
-	a.mu.Lock()
-	caFile := a.cfg.CAFile
-	a.mu.Unlock()
-	c, err := chatnet.New(serverURL, caFile, "")
-	if err != nil {
-		return protocol.User{}, err
-	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	lr, err := c.Login(ctx, strings.TrimSpace(username), password)
+	var lr protocol.LoginResponse
+	c, err := a.reach(serverURL, "", func(c *chatnet.Client) (err error) {
+		lr, err = c.Login(ctx, strings.TrimSpace(username), password)
+		return err
+	})
 	if err != nil {
 		return protocol.User{}, err
 	}
@@ -171,13 +168,13 @@ func (a *App) RestoreSession() (*protocol.User, error) {
 	if cfg.Token == "" || cfg.ServerURL == "" {
 		return nil, nil
 	}
-	c, err := chatnet.New(cfg.ServerURL, cfg.CAFile, cfg.Token)
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	u, err := c.Me(ctx)
+	var u protocol.User
+	c, err := a.reach(cfg.ServerURL, cfg.Token, func(c *chatnet.Client) (err error) {
+		u, err = c.Me(ctx)
+		return err
+	})
 	if errors.Is(err, chatnet.ErrUnauthorized) {
 		a.clearToken()
 		return nil, nil
@@ -185,6 +182,7 @@ func (a *App) RestoreSession() (*protocol.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.rememberURL(c.BaseURL())
 	a.beginSession(c, u)
 	return &u, nil
 }
@@ -358,38 +356,70 @@ func (a *App) withClientErr(f func(context.Context, *chatnet.Client) error) erro
 
 // ---------- máy chủ, đăng ký, mật khẩu ----------
 
-// publicClient tạo client chưa đăng nhập tới serverURL (đăng ký, quên mật khẩu, kiểm tra).
-func (a *App) publicClient(serverURL string) (*chatnet.Client, error) {
+// trust trả về cấu hình tin chứng chỉ cho serverURL (CA nội bộ + mã đã ghim).
+func (a *App) trust(serverURL string) chatnet.TrustOptions {
 	a.mu.Lock()
-	caFile := a.cfg.CAFile
+	defer a.mu.Unlock()
+	opt := chatnet.TrustOptions{CAFile: a.cfg.CAFile}
+	if u, err := chatnet.NormalizeURL(serverURL); err == nil {
+		opt.Pin = a.cfg.Pins[strings.ToLower(u.Host)]
+	}
+	return opt
+}
+
+// reach tạo client tới serverURL rồi gọi f. Nếu địa chỉ còn là http:// mà máy
+// chủ đã chuyển sang HTTPS (cài đặt cũ được cập nhật), tự thử lại bằng https://.
+func (a *App) reach(serverURL, token string, f func(*chatnet.Client) error) (*chatnet.Client, error) {
+	c, err := chatnet.New(serverURL, a.trust(serverURL), token)
+	if err != nil {
+		return nil, err
+	}
+	err = f(c)
+	if errors.Is(err, chatnet.ErrNeedHTTPS) {
+		secure := httpsURL(c.BaseURL())
+		if c, err = chatnet.New(secure, a.trust(secure), token); err != nil {
+			return nil, err
+		}
+		err = f(c)
+	}
+	return c, err
+}
+
+func httpsURL(u string) string { return "https://" + strings.TrimPrefix(u, "http://") }
+
+// rememberURL lưu địa chỉ đã chuẩn hoá (vd. sau khi tự chuyển sang https://).
+func (a *App) rememberURL(u string) {
+	a.mu.Lock()
+	if a.cfg.ServerURL == u {
+		a.mu.Unlock()
+		return
+	}
+	a.cfg.ServerURL = u
+	cfg := a.cfg
 	a.mu.Unlock()
-	return chatnet.New(serverURL, caFile, "")
+	if err := config.Save(cfg); err != nil {
+		log.Println("lưu cấu hình:", err)
+	}
 }
 
 // CheckServer kiểm tra địa chỉ máy chủ có kết nối được không.
 func (a *App) CheckServer(serverURL string) error {
-	c, err := a.publicClient(serverURL)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	return c.Health(ctx)
+	_, err := a.reach(serverURL, "", func(c *chatnet.Client) error { return c.Health(ctx) })
+	return err
 }
 
 // SaveServerURL kiểm tra rồi lưu địa chỉ máy chủ mặc định; trả về địa chỉ đã chuẩn hoá.
 func (a *App) SaveServerURL(serverURL string) (string, error) {
-	c, err := a.publicClient(serverURL)
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	c, err := a.reach(serverURL, "", func(c *chatnet.Client) error { return c.Health(ctx) })
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := a.callCtx()
-	defer cancel()
-	if err := c.Health(ctx); err != nil {
-		return "", err
-	}
 	a.mu.Lock()
-	if a.cfg.ServerURL != c.BaseURL() {
+	if a.cfg.ServerURL != c.BaseURL() && httpsURL(a.cfg.ServerURL) != c.BaseURL() {
 		a.cfg.Token = "" // đổi máy chủ: phiên cũ không còn giá trị
 	}
 	a.cfg.ServerURL = c.BaseURL()
@@ -398,25 +428,90 @@ func (a *App) SaveServerURL(serverURL string) (string, error) {
 	return c.BaseURL(), config.Save(cfg)
 }
 
-func (a *App) Register(serverURL, username, displayName, password string) error {
-	c, err := a.publicClient(serverURL)
+// ServerCert là kết quả kiểm tra bảo mật của một địa chỉ máy chủ.
+type ServerCert struct {
+	URL         string `json:"url"`         // địa chỉ đã chuẩn hoá (có thể đã chuyển sang https://)
+	HTTPS       bool   `json:"https"`       // false: máy chủ chạy HTTP không mã hoá
+	Fingerprint string `json:"fingerprint"` // mã xác nhận để so với máy chủ
+	Trusted     bool   `json:"trusted"`     // đã tin (theo CA hoặc đã xác nhận mã)
+	Changed     bool   `json:"changed"`     // đã xác nhận một mã khác trước đây
+}
+
+// ServerCertificate cho biết máy chủ có dùng HTTPS không và chứng chỉ đã được
+// tin chưa, để giao diện hỏi người dùng xác nhận mã trước khi lưu địa chỉ.
+func (a *App) ServerCertificate(serverURL string) (ServerCert, error) {
+	u, err := chatnet.NormalizeURL(serverURL)
+	if err != nil {
+		return ServerCert{}, err
+	}
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	target := u.String()
+	if u.Scheme == "http" {
+		c, err := chatnet.New(target, chatnet.TrustOptions{}, "")
+		if err != nil {
+			return ServerCert{}, err
+		}
+		err = c.Health(ctx)
+		if !errors.Is(err, chatnet.ErrNeedHTTPS) {
+			if err != nil {
+				return ServerCert{}, err
+			}
+			return ServerCert{URL: target, Trusted: true}, nil
+		}
+		target = httpsURL(target)
+	}
+	info, err := chatnet.InspectCert(ctx, target, a.trust(target))
+	if err != nil {
+		return ServerCert{}, err
+	}
+	return ServerCert{URL: target, HTTPS: true, Fingerprint: info.Fingerprint,
+		Trusted: info.Trusted, Changed: info.Changed}, nil
+}
+
+// TrustServer ghim mã xác nhận chứng chỉ của serverURL (https) sau khi người
+// dùng đã so mã với máy chủ. Từ chối nếu máy chủ lúc này trả về mã khác.
+func (a *App) TrustServer(serverURL, fingerprint string) error {
+	u, err := chatnet.NormalizeURL(serverURL)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	return c.Register(ctx, protocol.RegisterRequest{
-		Username: strings.TrimSpace(username), DisplayName: displayName, Password: password})
+	info, err := chatnet.InspectCert(ctx, u.String(), chatnet.TrustOptions{})
+	if err != nil {
+		return err
+	}
+	if chatnet.NormalizeFingerprint(info.Fingerprint) != chatnet.NormalizeFingerprint(fingerprint) {
+		return errors.New("mã xác nhận của máy chủ vừa thay đổi, hãy kiểm tra lại")
+	}
+	a.mu.Lock()
+	if a.cfg.Pins == nil {
+		a.cfg.Pins = map[string]string{}
+	}
+	a.cfg.Pins[strings.ToLower(u.Host)] = info.Fingerprint
+	cfg := a.cfg
+	a.mu.Unlock()
+	return config.Save(cfg)
+}
+
+func (a *App) Register(serverURL, username, displayName, password string) error {
+	ctx, cancel := a.callCtx()
+	defer cancel()
+	_, err := a.reach(serverURL, "", func(c *chatnet.Client) error {
+		return c.Register(ctx, protocol.RegisterRequest{
+			Username: strings.TrimSpace(username), DisplayName: displayName, Password: password})
+	})
+	return err
 }
 
 func (a *App) RequestPasswordReset(serverURL, username string) error {
-	c, err := a.publicClient(serverURL)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	return c.RequestPasswordReset(ctx, strings.TrimSpace(username))
+	_, err := a.reach(serverURL, "", func(c *chatnet.Client) error {
+		return c.RequestPasswordReset(ctx, strings.TrimSpace(username))
+	})
+	return err
 }
 
 // ChangePassword đổi mật khẩu của mình. Nếu đang dùng mật khẩu tạm thì sau khi

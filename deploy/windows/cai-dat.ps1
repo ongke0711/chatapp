@@ -2,6 +2,7 @@
 #
 #  - Chép chat-server.exe vào C:\ChatServer (dữ liệu ở C:\ChatServer\data, cài lại vẫn giữ).
 #  - Tạo tài khoản quản trị và (nếu có nhan-vien.csv cạnh file này) tài khoản nhân viên.
+#  - Tạo chứng chỉ HTTPS tự ký (C:\ChatServer\data\tls) và in mã xác nhận cho nhân viên so.
 #  - Mở tường lửa cho cổng chat, cho server tự chạy khi bật máy (Task Scheduler, tài khoản SYSTEM).
 #  - Chép công cụ quản lý (bật/tắt/khởi động lại/trạng thái) và tạo lối tắt trên Desktop.
 #  - Tuỳ chọn: không cho máy tự ngủ (máy ngủ = nhân viên mất kết nối).
@@ -21,6 +22,32 @@ $Exe        = Join-Path $InstallDir 'chat-server.exe'
 $LogFile    = Join-Path $InstallDir 'server.log'
 $TaskName   = 'ChatNoiBo-Server'
 $RuleName   = 'Chat noi bo'
+
+# Máy chủ chạy HTTPS với chứng chỉ tự ký. Script chỉ gọi /api/health trên chính máy
+# này (127.0.0.1) nên bỏ kiểm tra chứng chỉ cho các request của script; bật TLS 1.2
+# vì Windows PowerShell 5.1 mặc định có thể chỉ dùng TLS 1.0.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+
+# Máy chủ có trả lời ở cổng $port không (HTTPS, hoặc HTTP nếu chạy với -http).
+function Test-ServerHealth([string]$port) {
+    foreach ($scheme in 'https', 'http') {
+        try {
+            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "$($scheme)://127.0.0.1:$port/api/health"
+            if ($r.StatusCode -eq 200) { return $true }
+        } catch { }
+    }
+    return $false
+}
+
+# Mã xác nhận chứng chỉ (tạo chứng chỉ tự ký nếu chưa có); nhân viên so mã này
+# khi ứng dụng hỏi lúc kết nối lần đầu.
+function Get-Fingerprint {
+    $ErrorActionPreference = 'Continue'
+    $fp = & $Exe cert -data $DataDir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $fp) { return ([string]$fp).Trim() }
+    return ''
+}
 
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
@@ -143,6 +170,7 @@ Say "   Đã tạo quy tắc '$RuleName'."
 
 # ---------- 6. tự chạy khi bật máy ----------
 Step '6. Cho máy chủ tự chạy khi bật máy'
+$Fingerprint = Get-Fingerprint   # tạo chứng chỉ HTTPS tự ký trước khi máy chủ chạy
 # cmd /c để ghi log ra file; cmd giữ nguyên dấu ngoặc ngoài cùng khi có nhiều cặp ngoặc.
 $cmdLine = "/c `"`"$Exe`" serve -addr :$Port -data `"$DataDir`" >> `"$LogFile`" 2>&1`""
 $action    = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmdLine -WorkingDirectory $InstallDir
@@ -192,10 +220,8 @@ if (AskYesNo 'Không cho máy này tự ngủ khi cắm điện (khuyên dùng c
 Step '8. Kiểm tra'
 $ok = $false
 for ($i = 0; $i -lt 15; $i++) {
-    try {
-        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$Port/api/health"
-        if ($r.StatusCode -eq 200) { $ok = $true; break }
-    } catch { Start-Sleep -Seconds 1 }
+    if (Test-ServerHealth $Port) { $ok = $true; break }
+    Start-Sleep -Seconds 1
 }
 if (-not $ok) {
     Say "   Máy chủ chưa trả lời. Xem log: $LogFile" Yellow
@@ -207,7 +233,7 @@ Say '   Máy chủ đang chạy.' Green
 $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
     Select-Object -ExpandProperty IPAddress
-$addrs = @($ips | ForEach-Object { "http://$($_):$Port" })
+$addrs = @($ips | ForEach-Object { "https://$($_):$Port" })
 
 $info = @(
     'MÁY CHỦ CHAT NỘI BỘ'
@@ -217,6 +243,8 @@ $info = @(
     "Log:            $LogFile"
     'Địa chỉ nhập vào ứng dụng (nút Cài đặt ở màn hình đăng nhập):'
 ) + ($addrs | ForEach-Object { "    $_" }) + @(
+    'Mã xác nhận (ứng dụng hỏi khi kết nối lần đầu, nhân viên so mã này rồi bấm Tin cậy):'
+    "    $Fingerprint"
     ''
     'Bật / tắt / khởi động lại / xem trạng thái máy chủ:'
     '    lối tắt "Máy chủ Chat - Quản lý" trên Desktop (hoặc C:\ChatServer\quan-ly-may-chu.bat).'
@@ -233,5 +261,7 @@ Say '   CÀI ĐẶT XONG' Green
 Say '==============================================' Green
 Say 'Trên máy nhân viên, mở ứng dụng Chat nội bộ, bấm nút Cài đặt (bánh răng) và nhập địa chỉ:' White
 $addrs | ForEach-Object { Say "    $_" White }
+Say 'Lần đầu kết nối, ứng dụng hiện mã xác nhận. Nhân viên so với mã này rồi bấm "Tin cậy":' White
+Say "    $Fingerprint" Green
 Say "Thông tin này được lưu ở $InstallDir\thong-tin.txt"
 Say 'Bật/tắt máy chủ: dùng lối tắt "Máy chủ Chat - Quản lý" trên Desktop.' White
