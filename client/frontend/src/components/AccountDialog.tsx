@@ -5,7 +5,7 @@ import { applyTheme, loadTheme, THEMES } from '../theme';
 import type { User } from '../types';
 import { Avatar } from './Avatar';
 import { ChangePasswordForm } from './ChangePasswordForm';
-import { IconCamera, IconCheck, IconLogout, IconTrash } from './icons';
+import { IconCamera, IconCheck, IconKey, IconLogout, IconTrash } from './icons';
 import { Modal } from './Modal';
 
 export function AccountDialog({ onClose, onLogout }: { onClose: () => void; onLogout: () => void }) {
@@ -58,7 +58,7 @@ export function AccountDialog({ onClose, onLogout }: { onClose: () => void; onLo
         </button>
         <div className="account-info">
           <div className="account-name">{me.displayName}</div>
-          <div className="muted">@{me.username}{me.isAdmin && ' · Quản trị'}</div>
+          <div className="muted">@{me.username}{me.isAdmin && <> · <span className="account-role">Quản trị</span></>}</div>
           <div className="account-avatar-actions">
             <button className="small" onClick={pickAvatar} disabled={busy}>
               <IconCamera size={14} /> {me.avatarVer ? 'Đổi ảnh' : 'Chọn ảnh đại diện'}
@@ -75,11 +75,22 @@ export function AccountDialog({ onClose, onLogout }: { onClose: () => void; onLo
         {THEMES.map((t) => (
           <button key={t.id} className={`theme-option ${theme === t.id ? 'selected' : ''}`} onClick={() => chooseTheme(t.id)}
                   aria-pressed={theme === t.id}>
-            <span className="theme-swatch" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }}>
-              <span className="theme-accent" style={{ background: t.swatch[2] }} />
-              {theme === t.id && <span className="theme-check"><IconCheck size={14} /></span>}
+            <span className="theme-preview" aria-hidden="true">
+              <span className="tp-side" style={{ background: t.preview.side }}>
+                <i style={{ background: t.preview.accent, width: '80%' }} />
+                <i style={{ background: t.preview.line, width: '60%' }} />
+                <i style={{ background: t.preview.line, width: '70%' }} />
+              </span>
+              <span className="tp-chat" style={{ background: t.preview.chat }}>
+                <i style={{ background: t.preview.other, width: '60%' }} />
+                <i className="mine" />
+              </span>
+              {theme === t.id && <span className="theme-check"><IconCheck size={12} /></span>}
             </span>
-            <span className="theme-name">{t.name}</span>
+            <span className="theme-name">
+              {t.name}
+              <span className={`theme-sub ${t.id === THEMES[0].id ? 'default' : ''}`}>{t.sub}</span>
+            </span>
           </button>
         ))}
       </div>
@@ -88,8 +99,8 @@ export function AccountDialog({ onClose, onLogout }: { onClose: () => void; onLo
       {changing ? (
         <ChangePasswordForm onDone={() => { setChanging(false); toast('Đã đổi mật khẩu'); }} />
       ) : (
-        <div className="stack">
-          <button onClick={() => setChanging(true)}>Đổi mật khẩu</button>
+        <div className="account-actions">
+          <button onClick={() => setChanging(true)}><span className="key-icon"><IconKey size={16} /></span> Đổi mật khẩu</button>
           <button className="danger-outline" onClick={onLogout}><IconLogout size={16} /> Đăng xuất</button>
         </div>
       )}
