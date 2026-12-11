@@ -93,9 +93,9 @@ function render() {
     li.firstChild.textContent = a;
     if (s.addresses.length) {
       const b = document.createElement('button');
-      b.className = 'btn small ghost';
+      b.className = 'btn small copy';
       b.textContent = 'Sao chép';
-      b.onclick = () => ClipboardSetText(a).then(() => { b.textContent = 'Đã chép ✓'; setTimeout(() => (b.textContent = 'Sao chép'), 1500); });
+      b.onclick = () => ClipboardSetText(a).then(() => { b.textContent = 'Đã chép'; setTimeout(() => (b.textContent = 'Sao chép'), 1500); });
       li.append(b);
     }
     ul.append(li);
