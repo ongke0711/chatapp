@@ -396,3 +396,48 @@ func TestStageCreatesEmptyUploads(t *testing.T) {
 		t.Errorf("staging/uploads: %v", err)
 	}
 }
+
+// Hai lần phục hồi trong cùng một giây phải giữ riêng dữ liệu cũ của từng lần,
+// để lần nào cũng Undo được.
+func TestTwoSwapsInSameSecondKeepBothOldData(t *testing.T) {
+	var zips []string
+	for _, txt := range []string{"bản 1", "bản 2"} {
+		dir, st := liveData(t, "an", txt, nil)
+		zips = append(zips, writeBackup(t, st, dir))
+		st.Close()
+	}
+	dataDir, live := liveData(t, "binh", "gốc", map[string]string{"goc.txt": "gốc"})
+	live.Close()
+
+	var olds []string
+	for i, z := range zips {
+		staging := filepath.Join(dataDir, ".staging")
+		if _, err := Stage(ctx, z, staging); err != nil {
+			t.Fatal(err)
+		}
+		old, err := Swap(dataDir, staging)
+		if err != nil {
+			t.Fatalf("Swap lần %d: %v", i+1, err)
+		}
+		olds = append(olds, old)
+	}
+	if olds[0] == olds[1] {
+		t.Fatalf("hai lần phục hồi dùng chung thư mục %s", olds[0])
+	}
+	// Undo theo thứ tự ngược phải đưa về dữ liệu gốc.
+	for i := len(olds) - 1; i >= 0; i-- {
+		if err := Undo(dataDir, olds[i]); err != nil {
+			t.Fatalf("Undo lần %d: %v", i+1, err)
+		}
+	}
+	if err := live.Reopen(); err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if got := firstMessage(t, live); got != "gốc" {
+		t.Errorf("sau khi Undo hết, tin nhắn = %q", got)
+	}
+	if got := readFile(t, filepath.Join(dataDir, uploadsName, "goc.txt")); got != "gốc" {
+		t.Errorf("uploads sau khi Undo hết = %q", got)
+	}
+}
