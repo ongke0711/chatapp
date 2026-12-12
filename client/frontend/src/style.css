@@ -156,10 +156,10 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .error { color: var(--danger); font-size: 13px; background: var(--danger-soft); padding: 8px 10px; border-radius: 8px; }
 .info { color: #1e40af; font-size: 13px; background: var(--accent-soft); padding: 8px 10px; border-radius: 8px; line-height: 1.45; }
 .ok { color: var(--ok); font-size: 13px; }
-.cert-box { font-size: 13px; line-height: 1.45; background: var(--accent-soft); border: 1px solid #bfdbfe; padding: 10px 12px; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.cert-box { font-size: 13px; line-height: 1.45; background: var(--accent-soft); border: 1px solid var(--bubble-border); padding: 10px 12px; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .cert-box p { margin: 0; }
-.cert-box.danger { background: var(--danger-soft); border-color: #fecaca; }
-.cert-fp { font-size: 13px; letter-spacing: .5px; word-spacing: 4px; background: #fff; padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
+.cert-box.danger { background: var(--danger-soft); border-color: var(--danger-border); }
+.cert-fp { font-size: 13px; letter-spacing: .5px; word-spacing: 4px; background: var(--bg); padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
 .badge {
   background: #ef4444; color: #fff; border-radius: 10px; font-size: 11px; line-height: 18px;
   min-width: 18px; padding: 0 6px; font-weight: 600; text-align: center;
