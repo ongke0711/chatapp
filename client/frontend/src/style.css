@@ -168,7 +168,6 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .form label, .field-label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 500; }
 .form p { margin: 0; }
 .row-end { display: flex; justify-content: flex-end; gap: 8px; }
-.stack { display: flex; flex-direction: column; gap: 8px; }
 
 .avatar {
   position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
@@ -475,7 +474,6 @@ img.brand-mark.brand-logo-img { width: 72px; height: 72px; background: none; box
 .tabs button:hover:not(:disabled) { background: none; color: var(--text); }
 .tabs button.active { color: var(--heading); border-bottom-color: var(--gold); font-weight: 600; }
 .tabs .badge { background: var(--gold); color: #0f1b33; }
-.admin-tab { margin-top: 0; }
 .admin-toolbar {
   display: flex; gap: 10px; margin: 0 -22px; padding: 14px 22px; background: var(--bg-chat); border-bottom: 1px solid var(--border);
 }

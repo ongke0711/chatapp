@@ -140,7 +140,7 @@ Các lệnh của server:
 | `chat-server useradd -u <user> -p <mật khẩu> [-name "Tên"] [-admin]` | tạo tài khoản (mật khẩu ít nhất 8 ký tự); `-admin` cấp quyền quản trị |
 | `chat-server passwd -u <user> -p <mật khẩu mới>` | đổi mật khẩu và hủy các phiên đăng nhập cũ |
 | `chat-server setadmin -u <user> [-off]` | cấp (hoặc bỏ) quyền quản trị; dùng khi nâng cấp từ bản cũ chưa có quản trị |
-| `chat-server import -csv nhan-vien.csv` | tạo hàng loạt tài khoản; mỗi dòng `username,tên hiển thị,mật khẩu`, dòng tiêu đề bắt đầu bằng `username` được bỏ qua |
+| `chat-server import -csv nhan-vien.csv` | tạo hàng loạt tài khoản; mỗi dòng `username,tên hiển thị,mật khẩu`, dòng tiêu đề bắt đầu bằng `username` được bỏ qua; tài khoản tạo ra phải đổi mật khẩu ở lần đăng nhập đầu |
 | `chat-server backup [-out file.zip]` | sao lưu (chạy được khi server đang chạy) |
 | `chat-server restore -in file.zip` | phục hồi khi server **đã tắt**; dữ liệu cũ chuyển vào `data/before-restore-<thời gian>/` |
 

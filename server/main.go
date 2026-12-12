@@ -303,7 +303,12 @@ func importCSV(args []string) error {
 			failed++
 			continue
 		}
-		fmt.Printf("  đã tạo #%d %s (%s)\n", u.ID, u.Username, u.DisplayName)
+		// Mật khẩu trong CSV là mật khẩu tạm (file mẫu còn nằm trong gói cài):
+		// bắt nhân viên đổi ở lần đăng nhập đầu.
+		if err := st.RequirePasswordChange(context.Background(), u.ID); err != nil {
+			return err
+		}
+		fmt.Printf("  đã tạo #%d %s (%s), phải đổi mật khẩu khi đăng nhập lần đầu\n", u.ID, u.Username, u.DisplayName)
 		created++
 	}
 	fmt.Printf("Xong: tạo %d tài khoản, %d dòng lỗi.\n", created, failed)
