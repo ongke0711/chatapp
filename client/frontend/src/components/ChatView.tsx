@@ -11,6 +11,17 @@ import { Modal } from './Modal';
 
 const timeFmt = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const dayFmt = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+const shortDayFmt = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+
+/** Nhãn ngăn cách ngày: "Hôm nay · Thứ Sáu, 11/12", "Hôm qua · …", ngày khác ghi đủ năm. */
+function dayLabel(iso: string, now: number) {
+  const d = new Date(iso);
+  const today = new Date(now);
+  const yesterday = new Date(now - 86_400_000);
+  if (d.toDateString() === today.toDateString()) return `Hôm nay · ${shortDayFmt.format(d)}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Hôm qua · ${shortDayFmt.format(d)}`;
+  return dayFmt.format(d);
+}
 
 // Gộp các tin liên tiếp của cùng người trong vòng 5 phút.
 function startsGroup(prev: Message | undefined, m: Message) {
@@ -121,7 +132,7 @@ export function ChatView() {
             const deletable = canDeleteMessage(m, state.me, now);
             return (
               <div key={m.id}>
-                {newDay && <div className="day"><span>{dayFmt.format(new Date(m.createdAt))}</span></div>}
+                {newDay && <div className="day"><span>{dayLabel(m.createdAt, now)}</span></div>}
                 <div className={`msg ${mine ? 'mine' : ''} ${head ? 'msg-head' : ''} ${m.deleted ? 'msg-deleted' : ''}`}>
                   {!mine && <div className="msg-avatar">{head && <Avatar user={sender} size={34} />}</div>}
                   <div className="msg-body">

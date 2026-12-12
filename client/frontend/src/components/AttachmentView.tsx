@@ -4,15 +4,17 @@ import { useStore } from '../store';
 import type { Attachment, Message } from '../types';
 import { IconX } from './icons';
 
-const icon = (name: string) => {
-  const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return '📝';
-  if (['txt', 'log', 'md', 'json', 'xml'].includes(ext)) return '🗒️';
-  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return '📊';
-  if (['ppt', 'pptx', 'odp'].includes(ext)) return '📽️';
-  if (['zip', '7z', 'rar'].includes(ext)) return '🗜️';
-  if (ext === 'pdf') return '📕';
-  return '📄';
+/** Nhãn loại file (PDF, XLSX…) và nhóm màu của nhãn. */
+const fileType = (name: string): { label: string; kind: string } => {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  const kind = ext === 'pdf' ? 'pdf'
+    : ['xls', 'xlsx', 'csv', 'ods'].includes(ext) ? 'sheet'
+    : ['doc', 'docx', 'odt', 'rtf', 'txt', 'md'].includes(ext) ? 'doc'
+    : ['ppt', 'pptx', 'odp'].includes(ext) ? 'slide'
+    : ['zip', '7z', 'rar'].includes(ext) ? 'zip'
+    : 'other';
+  const label = ext && ext.length <= 4 ? ext.toUpperCase() : 'FILE';
+  return { label, kind };
 };
 
 /** onDelete: có khi người xem được xoá file này (người gửi trong 60 phút, hoặc quản trị). */
@@ -50,6 +52,7 @@ export function AttachmentView({ att, onDelete }: { att: Attachment; onDelete?: 
     }
   };
 
+  const type = fileType(att.name);
   return (
     <div className="attachment">
       {att.isImage && (
@@ -57,15 +60,15 @@ export function AttachmentView({ att, onDelete }: { att: Attachment; onDelete?: 
              title="Bấm để lưu ảnh" />
       )}
       <div className="file-card">
-        <span className="file-icon">{icon(att.name)}</span>
+        <span className={`file-type ft-${type.kind}`} aria-hidden="true">{type.label}</span>
         <div className="file-meta">
           <div className="file-name" title={att.name}>{att.name}</div>
           <div className="muted">{formatSize(att.size)}</div>
         </div>
         {saved ? (
-          <button className="ghost small" onClick={() => api.revealInFolder(saved)}>Mở thư mục</button>
+          <button className="small file-dl" onClick={() => api.revealInFolder(saved)}>Mở thư mục</button>
         ) : (
-          <button className="ghost small" onClick={download} disabled={busy}>{busy ? 'Đang tải…' : 'Tải về'}</button>
+          <button className="small file-dl" onClick={download} disabled={busy}>{busy ? 'Đang tải…' : 'Tải về'}</button>
         )}
         {onDelete && (asking ? (
           <button className="small danger" onClick={remove} disabled={busy}>Xoá file?</button>
