@@ -1,4 +1,5 @@
-# Build ứng dụng client cho macOS (Apple Silicon, Intel) và Windows 64-bit.
+# Build ứng dụng client Windows 64-bit. Bản macOS cần máy Mac (runner macOS
+# của GitHub không dùng được với tài khoản này): chạy `make client` trên Mac.
 # Chạy khi mở/cập nhật PR, khi đẩy tag v*, hoặc bấm "Run workflow" trên tab Actions.
 # File build nằm ở mục Artifacts của mỗi lần chạy.
 name: Build client
@@ -18,44 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  macos:
-    runs-on: macos-14
-    strategy:
-      matrix:
-        include:
-          - arch: arm64
-            name: ChatNoiBo-macos-arm64
-          - arch: amd64
-            name: ChatNoiBo-macos-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: client/go.mod
-          cache-dependency-path: '**/go.sum'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: client/frontend/package-lock.json
-      - name: Cài Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
-        working-directory: ${{ runner.temp }}
-        env:
-          GOWORK: 'off'
-      - name: Build
-        working-directory: client
-        run: wails build -clean -platform darwin/${{ matrix.arch }} -ldflags "-X main.defaultServerURL=$SERVER_URL"
-        env:
-          SERVER_URL: ${{ inputs.server_url }}
-      - name: Nén .app
-        run: ditto -c -k --sequesterRsrc --keepParent "client/build/bin/Chat nội bộ.app" "${{ matrix.name }}.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.name }}
-          path: ${{ matrix.name }}.zip
-          retention-days: 30
-
   windows:
     runs-on: ubuntu-latest
     steps:
