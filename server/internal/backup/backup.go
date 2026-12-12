@@ -206,8 +206,8 @@ var dataFiles = []string{dbName, dbName + "-wal", dbName + "-shm", uploadsName}
 // Dữ liệu cũ được chuyển vào dataDir/before-restore-<thời gian>/ (trả về đường dẫn).
 // Database phải đang đóng. Nếu lỗi giữa chừng, dữ liệu cũ được đặt lại chỗ cũ.
 func Swap(dataDir, staging string) (string, error) {
-	old := filepath.Join(dataDir, "before-restore-"+time.Now().Format("20060102-150405"))
-	if err := os.MkdirAll(old, 0o750); err != nil {
+	old, err := newOldDir(dataDir)
+	if err != nil {
 		return "", err
 	}
 	var moved []string
@@ -236,6 +236,26 @@ func Swap(dataDir, staging string) (string, error) {
 	}
 	os.RemoveAll(staging)
 	return old, nil
+}
+
+// newOldDir tạo thư mục mới dataDir/before-restore-<thời gian>[-n]. Tên luôn mới để
+// hai lần phục hồi trong cùng một giây không ghi đè dữ liệu cũ của nhau.
+func newOldDir(dataDir string) (string, error) {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return "", err
+	}
+	base := filepath.Join(dataDir, "before-restore-"+time.Now().Format("20060102-150405"))
+	old := base
+	for i := 2; ; i++ {
+		err := os.Mkdir(old, 0o750)
+		if err == nil {
+			return old, nil
+		}
+		if !errors.Is(err, fs.ErrExist) || i > 1000 {
+			return "", err
+		}
+		old = fmt.Sprintf("%s-%d", base, i)
+	}
 }
 
 // Undo đưa dữ liệu trong thư mục old (do Swap tạo) trở lại dataDir.
