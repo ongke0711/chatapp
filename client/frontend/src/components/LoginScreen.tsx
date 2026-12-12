@@ -12,6 +12,7 @@ export function LoginScreen({ onLogin, notice }: { onLogin: (u: User) => void; n
   const [server, setServer] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [verifyServer, setVerifyServer] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -67,6 +68,14 @@ export function LoginScreen({ onLogin, notice }: { onLogin: (u: User) => void; n
       }
     } catch (err) {
       setError((err as Error).message);
+      // Lỗi có thể do chứng chỉ máy chủ chưa xác nhận / vừa đổi (vd. máy chủ cũ vừa
+      // chuyển sang HTTPS): mở Cài đặt máy chủ để người dùng xác nhận mã.
+      api.serverCertificate(server).then((c) => {
+        if (c.https && !c.trusted) {
+          setVerifyServer(true);
+          setSettingsOpen(true);
+        }
+      }).catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -140,8 +149,9 @@ export function LoginScreen({ onLogin, notice }: { onLogin: (u: User) => void; n
       </form>
 
       {settingsOpen && (
-        <ServerSettingsDialog current={server} onClose={() => setSettingsOpen(false)}
-                              onSaved={(url) => { setServer(url); setSettingsOpen(false); setError(''); }} />
+        <ServerSettingsDialog current={server} verify={verifyServer}
+                              onClose={() => { setSettingsOpen(false); setVerifyServer(false); }}
+                              onSaved={(url) => { setServer(url); setSettingsOpen(false); setVerifyServer(false); setError(''); }} />
       )}
     </div>
   );

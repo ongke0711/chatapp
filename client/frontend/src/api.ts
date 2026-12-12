@@ -3,7 +3,7 @@ import * as Go from '../wailsjs/go/main/App';
 import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
 import type {
   AdminPending, AdminUser, Attachment, Channel, ChannelRef, ConnStatus, Message, Presence, RestoreResult,
-  ServerError, Settings, UploadProgress, User,
+  ServerCert, ServerError, Settings, UploadProgress, User,
 } from './types';
 
 // Wails trả về lỗi Go dưới dạng string; chuẩn hóa thành Error.
@@ -20,6 +20,8 @@ export const api = {
   getSettings: () => call<Settings>(Go.GetSettings()),
   checkServer: (server: string) => call<void>(Go.CheckServer(server)),
   saveServerUrl: (server: string) => call<string>(Go.SaveServerURL(server)),
+  serverCertificate: (server: string) => call<ServerCert>(Go.ServerCertificate(server)),
+  trustServer: (server: string, fingerprint: string) => call<void>(Go.TrustServer(server, fingerprint)),
   login: (server: string, user: string, pass: string) => call<User>(Go.Login(server, user, pass)),
   register: (server: string, user: string, displayName: string, pass: string) =>
     call<void>(Go.Register(server, user, displayName, pass)),

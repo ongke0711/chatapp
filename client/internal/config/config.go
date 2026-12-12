@@ -16,6 +16,8 @@ type Config struct {
 	Token     string `json:"token,omitempty"`
 	// CAFile: chứng chỉ CA nội bộ (PEM) nếu server dùng HTTPS với CA riêng.
 	CAFile string `json:"caFile,omitempty"`
+	// Pins: mã xác nhận chứng chỉ (tự ký) người dùng đã tin, theo host:cổng.
+	Pins map[string]string `json:"pins,omitempty"`
 }
 
 // Dir trả về thư mục cấu hình. Biến môi trường CHATAPP_PROFILE cho phép

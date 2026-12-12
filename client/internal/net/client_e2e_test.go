@@ -3,7 +3,7 @@ package net
 // Test end-to-end với chat-server thật. Bỏ qua nếu không đặt CHAT_E2E_SERVER.
 //
 //	chat-server useradd -u e2e1 -p password1 && chat-server useradd -u e2e2 -p password2
-//	CHAT_E2E_SERVER=http://127.0.0.1:8443 go test ./internal/net -run E2E -v
+//	CHAT_E2E_SERVER=https://127.0.0.1:8443 CHAT_E2E_PIN="$(chat-server cert)" go test ./internal/net -run E2E -v
 
 import (
 	"context"
@@ -26,7 +26,7 @@ func TestE2E(t *testing.T) {
 	defer cancel()
 
 	login := func(u, p string) (*Client, protocol.User) {
-		c, err := New(server, "", "")
+		c, err := New(server, TrustOptions{Pin: os.Getenv("CHAT_E2E_PIN")}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestE2E(t *testing.T) {
 	b, ub := login("e2e2", "password2")
 
 	if _, err := (func() (protocol.LoginResponse, error) {
-		c, _ := New(server, "", "")
+		c, _ := New(server, TrustOptions{Pin: os.Getenv("CHAT_E2E_PIN")}, "")
 		return c.Login(ctx, "e2e1", "sai-mat-khau")
 	})(); err == nil {
 		t.Fatal("sai mật khẩu vẫn đăng nhập được")

@@ -31,6 +31,7 @@ export namespace ops {
 	    autostart: boolean;
 	    port: number;
 	    addresses: string[];
+	    fingerprint: string;
 	    dir: string;
 	    packageExe: boolean;
 	    fromInstall: boolean;
@@ -50,6 +51,7 @@ export namespace ops {
 	        this.autostart = source["autostart"];
 	        this.port = source["port"];
 	        this.addresses = source["addresses"];
+	        this.fingerprint = source["fingerprint"];
 	        this.dir = source["dir"];
 	        this.packageExe = source["packageExe"];
 	        this.fromInstall = source["fromInstall"];

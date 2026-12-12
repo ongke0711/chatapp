@@ -78,4 +78,8 @@ export function SaveServerURL(arg1:string):Promise<string>;
 
 export function SendMessage(arg1:number,arg2:string,arg3:Array<number>,arg4:string):Promise<void>;
 
+export function ServerCertificate(arg1:string):Promise<main.ServerCert>;
+
+export function TrustServer(arg1:string,arg2:string):Promise<void>;
+
 export function UploadFile(arg1:string,arg2:string):Promise<protocol.Attachment>;

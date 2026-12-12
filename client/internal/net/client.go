@@ -5,8 +5,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,14 +30,14 @@ var ErrUnauthorized = errors.New("phiên đăng nhập đã hết hạn")
 // ErrNotConnected: chưa có kết nối realtime tới server.
 var ErrNotConnected = errors.New("chưa kết nối tới máy chủ")
 
-// NormalizeURL thêm http:// nếu thiếu và bỏ dấu / cuối.
+// NormalizeURL thêm https:// nếu thiếu và bỏ dấu / cuối.
 func NormalizeURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, errors.New("chưa nhập địa chỉ máy chủ")
 	}
 	if !strings.Contains(raw, "://") {
-		raw = "http://" + raw
+		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -58,27 +56,20 @@ type Client struct {
 	ws    *websocket.Conn
 }
 
-// New tạo client. caFile (tùy chọn) là CA nội bộ dạng PEM.
-func New(serverURL, caFile, token string) (*Client, error) {
+// New tạo client. trust quyết định chứng chỉ HTTPS nào được chấp nhận.
+func New(serverURL string, trust TrustOptions, token string) (*Client, error) {
 	u, err := NormalizeURL(serverURL)
 	if err != nil {
 		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // mạng nội bộ: bỏ qua proxy hệ thống
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
+	if u.Scheme == "https" {
+		cfg, err := tlsConfig(u.Host, u.Hostname(), trust)
 		if err != nil {
-			return nil, fmt.Errorf("đọc CA: %w", err)
+			return nil, err
 		}
-		pool, _ := x509.SystemCertPool()
-		if pool == nil {
-			pool = x509.NewCertPool()
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, errors.New("file CA không hợp lệ")
-		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tr.TLSClientConfig = cfg
 	}
 	return &Client{
 		base:  u,
@@ -113,8 +104,13 @@ func decodeErr(resp *http.Response) error {
 	if resp.StatusCode == http.StatusUnauthorized && resp.Request.URL.Path != "/api/login" {
 		return ErrUnauthorized
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	// Server Go chạy HTTPS trả câu này khi nhận request HTTP thường.
+	if resp.StatusCode == http.StatusBadRequest && bytes.Contains(body, []byte("HTTP request to an HTTPS server")) {
+		return ErrNeedHTTPS
+	}
 	var e protocol.APIError
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&e) == nil && e.Error != "" {
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
 		return errors.New(e.Error)
 	}
 	return fmt.Errorf("máy chủ trả về %s", resp.Status)
@@ -138,6 +134,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		var ce *CertError
+		if errors.As(err, &ce) {
+			return ce
+		}
+		if strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+			return fmt.Errorf("máy chủ %s chưa bật HTTPS: dùng địa chỉ bắt đầu bằng http:// hoặc cập nhật máy chủ", c.base.Host)
+		}
 		return fmt.Errorf("không kết nối được máy chủ %s: %w", c.base.Host, err)
 	}
 	defer resp.Body.Close()

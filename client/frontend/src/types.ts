@@ -83,6 +83,15 @@ export interface UploadProgress {
   total: number;
 }
 
+/** Kết quả kiểm tra bảo mật địa chỉ máy chủ (xem App.ServerCertificate). */
+export interface ServerCert {
+  url: string;          // địa chỉ đã chuẩn hoá, có thể đã chuyển sang https://
+  https: boolean;       // false: máy chủ chạy HTTP không mã hoá
+  fingerprint: string;  // mã xác nhận, so với mã hiển thị trên máy chủ
+  trusted: boolean;
+  changed: boolean;     // đã xác nhận một mã khác trước đây
+}
+
 export interface Settings {
   serverUrl: string;
   username: string;

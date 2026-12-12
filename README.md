@@ -32,7 +32,7 @@ client/              ứng dụng Wails
   frontend/src       React + TypeScript
 ```
 
-Mọi kết nối mạng của client đều chạy ở phía Go. WebView chỉ gọi các method đã bind. Nhờ vậy không bị vướng CORS hay chứng chỉ tự ký, và token không lộ ra JavaScript. Ảnh xem trước được tải qua `/attach/{id}`: client Go nhận yêu cầu này rồi gọi tiếp lên server kèm token.
+Mọi kết nối mạng của client đều chạy ở phía Go. WebView chỉ gọi các method đã bind. Nhờ vậy không bị vướng CORS, client tự kiểm tra chứng chỉ tự ký theo mã đã ghim, và token không lộ ra JavaScript. Ảnh xem trước được tải qua `/attach/{id}`: client Go nhận yêu cầu này rồi gọi tiếp lên server kèm token.
 
 ## Cài công cụ
 
@@ -123,7 +123,8 @@ Máy chủ chạy trong máy ảo trên Mac (VMware Fusion/Parallels): dùng m�
 ```sh
 tar xzf chat-server-linux-amd64.tar.gz && cd chat-server
 sudo ./install.sh --admin admin --admin-password 'MatKhau123'
-# HTTPS: thêm --tls-cert server.crt --tls-key server.key ; đổi cổng: --port 9000
+# Mặc định HTTPS với chứng chỉ tự ký; script in địa chỉ https://… và "mã xác nhận".
+# Chứng chỉ riêng: --tls-cert server.crt --tls-key server.key ; HTTP thường (chỉ để thử): --http ; đổi cổng: --port 9000
 ```
 
 Script tạo user hệ thống `chat`, cài file chạy vào `/opt/chat-server`, dữ liệu vào `/var/lib/chat-server`, cấu hình vào `/etc/chat-server/chat-server.env`, rồi bật dịch vụ `chat-server`. Muốn cập nhật phiên bản thì chạy lại `sudo ./install.sh` với gói mới: dữ liệu và cấu hình được giữ nguyên. Thêm tài khoản:
@@ -136,7 +137,8 @@ Các lệnh của server:
 
 | Lệnh | Ý nghĩa |
 |---|---|
-| `chat-server [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f]` | chạy server |
+| `chat-server [-addr :8443] [-data ./data] [-max-upload-mb 100] [-tls-cert f -tls-key f \| -http]` | chạy server; mặc định HTTPS với chứng chỉ tự ký tự tạo trong `data/tls/`, `-http` để chạy HTTP không mã hoá |
+| `chat-server cert [-renew]` | in mã xác nhận chứng chỉ tự ký (tạo nếu chưa có); `-renew` tạo khoá mới, mọi client phải xác nhận lại |
 | `chat-server useradd -u <user> -p <mật khẩu> [-name "Tên"] [-admin]` | tạo tài khoản (mật khẩu ít nhất 8 ký tự); `-admin` cấp quyền quản trị |
 | `chat-server passwd -u <user> -p <mật khẩu mới>` | đổi mật khẩu và hủy các phiên đăng nhập cũ |
 | `chat-server setadmin -u <user> [-off]` | cấp (hoặc bỏ) quyền quản trị; dùng khi nâng cấp từ bản cũ chưa có quản trị |
@@ -150,9 +152,11 @@ Mọi lệnh đều nhận `-data <thư mục>` (mặc định `./data`).
 
 ## Triển khai trong mạng nội bộ
 
-- **Cùng LAN:** client nhập địa chỉ kiểu `http://192.168.1.10:8443`. Nên tạo bản ghi DNS nội bộ như `chat.congty.local` để không phải nhớ IP.
+- **Cùng LAN:** client nhập địa chỉ kiểu `https://192.168.1.10:8443` (gõ thiếu `https://` thì client tự thêm). Nên tạo bản ghi DNS nội bộ như `chat.congty.local` để không phải nhớ IP.
 - **Qua máy NAT** (chi nhánh hoặc mạng con khác): forward cổng TCP 8443 trên máy NAT về máy chủ chat. An toàn hơn là nối các mạng bằng VPN site-to-site như WireGuard rồi dùng IP nội bộ.
-- **HTTPS (nên bật):** cấp chứng chỉ từ CA nội bộ rồi chạy `-tls-cert server.crt -tls-key server.key`. Client sẽ tin chứng chỉ nếu CA đã được cài vào máy (qua GPO hoặc Keychain). Nếu chưa cài, điền đường dẫn file CA vào `caFile` trong file cấu hình client:
+- **HTTPS (mặc định):** lần đầu chạy, chat-server tự tạo chứng chỉ tự ký (ECDSA P-256, hạn 20 năm, ghi tên máy và các IP) trong `data/tls/` và in **mã xác nhận** (SHA-256 khoá công khai, dạng `DFEA 19BB …`). Các bộ cài và trình quản lý in mã này cạnh địa chỉ, `chat-server cert` in lại. Lần đầu nhân viên lưu địa chỉ máy chủ, ứng dụng hiện mã: so khớp rồi bấm *Tin cậy*, client ghi nhớ mã (mục `pins` trong `config.json`) và từ chối kết nối nếu mã đổi (cảnh báo đỏ, hỏi lại). Thư mục `data/tls/` không nằm trong file sao lưu và được giữ khi phục hồi; cài lại máy chủ mới hoàn toàn thì nhân viên phải xác nhận mã mới.
+- **Nâng cấp từ bản HTTP:** cập nhật máy chủ là chuyển sang HTTPS (trừ khi chạy `-http`). Client đã lưu `http://…` tự chuyển sang `https://…` và hỏi xác nhận mã ở lần đăng nhập kế tiếp. Client bản cũ không kết nối được tới máy chủ HTTPS tự ký, nên cập nhật ứng dụng cho nhân viên cùng lúc.
+- **Chứng chỉ riêng từ CA nội bộ:** chạy `-tls-cert server.crt -tls-key server.key`. Client tin chứng chỉ (không hỏi mã) nếu CA đã được cài vào máy (qua GPO hoặc Keychain). Nếu chưa cài, điền đường dẫn file CA vào `caFile` trong file cấu hình client:
   - macOS: `~/Library/Application Support/chatapp/config.json`
   - Windows: `%APPDATA%\chatapp\config.json`
 - **Chạy như dịch vụ:** Linux dùng `deploy/install.sh` (xem mục trên, unit mẫu ở `deploy/chat-server.service`; bật/tắt bằng `sudo systemctl start|stop|restart chat-server`, tự chạy bằng `systemctl enable`). Windows dùng bộ cài `.bat` (Task Scheduler).

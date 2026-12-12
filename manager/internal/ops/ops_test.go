@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"chatapp/shared/certfp"
 )
 
 // fakeRunner ghi lại lệnh; useradd trả lỗi "đã tồn tại" nếu existing=true.
@@ -261,5 +264,27 @@ func TestValidate(t *testing.T) {
 	o.Validate(false)
 	if o.AdminName != "Quản trị" {
 		t.Errorf("tên mặc định: %q", o.AdminName)
+	}
+}
+
+func TestHealthyHTTPSAndFingerprint(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer srv.Close()
+	var port int
+	fmt.Sscanf(srv.URL[strings.LastIndex(srv.URL, ":")+1:], "%d", &port)
+	o, _ := newOps(t, &fakeRunner{})
+	if !o.Healthy(port) {
+		t.Fatal("máy chủ HTTPS tự ký phải được coi là đang chạy")
+	}
+
+	if o.Fingerprint() != "" {
+		t.Fatal("chưa có chứng chỉ mà vẫn có mã")
+	}
+	os.MkdirAll(filepath.Dir(o.CertFile()), 0o755)
+	os.WriteFile(o.CertFile(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	if got, want := o.Fingerprint(), certfp.Of(srv.Certificate()); got != want || len(got) != 79 {
+		t.Fatalf("Fingerprint = %q, muốn %q", got, want)
 	}
 }

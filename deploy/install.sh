@@ -1,14 +1,17 @@
 #!/bin/sh
 # Cài hoặc cập nhật chat-server trên Linux dùng systemd.
 #
-#   sudo ./install.sh                                   # HTTP, cổng 8443
+#   sudo ./install.sh                                   # HTTPS (chứng chỉ tự ký), cổng 8443
 #   sudo ./install.sh --port 9000
-#   sudo ./install.sh --tls-cert server.crt --tls-key server.key
+#   sudo ./install.sh --tls-cert server.crt --tls-key server.key   # chứng chỉ riêng
+#   sudo ./install.sh --http                            # HTTP không mã hoá (chỉ để thử)
 #   sudo ./install.sh --admin admin --admin-password 'MatKhau123'
 #
+# Mặc định máy chủ tự tạo chứng chỉ tự ký trong /var/lib/chat-server/tls và in
+# "mã xác nhận": ứng dụng hiện mã này lần đầu kết nối để nhân viên so khớp.
 # Chạy lại script để cập nhật phiên bản mới: file chạy được thay, dữ liệu và
 # file cấu hình /etc/chat-server/chat-server.env được giữ nguyên
-# (trừ khi truyền --port/--tls-* thì cấu hình được ghi lại).
+# (trừ khi truyền --port/--tls-*/--http thì cấu hình được ghi lại).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -22,6 +25,7 @@ SVC_USER=chat
 PORT=""
 TLS_CERT=""
 TLS_KEY=""
+PLAIN_HTTP=0
 ADMIN=""
 ADMIN_PASS=""
 ADMIN_NAME="Quản trị"
@@ -33,11 +37,12 @@ while [ $# -gt 0 ]; do
 	--port) PORT="$2"; shift 2 ;;
 	--tls-cert) TLS_CERT="$2"; shift 2 ;;
 	--tls-key) TLS_KEY="$2"; shift 2 ;;
+	--http) PLAIN_HTTP=1; shift ;;
 	--admin) ADMIN="$2"; shift 2 ;;
 	--admin-password) ADMIN_PASS="$2"; shift 2 ;;
 	--admin-name) ADMIN_NAME="$2"; shift 2 ;;
 	--bin) BIN_SRC="$2"; shift 2 ;;
-	-h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+	-h|--help) sed -n '2,16p' "$0"; exit 0 ;;
 	*) die "tham số không hợp lệ: $1 (xem --help)" ;;
 	esac
 done
@@ -48,6 +53,7 @@ command -v systemctl >/dev/null || die "máy này không dùng systemd"
 [ -f "$HERE/chat-server.service" ] || die "thiếu chat-server.service cạnh script"
 if [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; then
 	[ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ] || die "--tls-cert và --tls-key phải cùng có và trỏ tới file tồn tại"
+	[ "$PLAIN_HTTP" -eq 0 ] || die "--http không dùng cùng --tls-cert/--tls-key"
 fi
 if [ -n "$ADMIN" ] && [ ${#ADMIN_PASS} -lt 8 ]; then
 	die "--admin-password phải có ít nhất 8 ký tự"
@@ -80,14 +86,18 @@ fi
 
 # 5. File cấu hình: giữ bản cũ, chỉ ghi lại khi lần đầu cài hoặc có tham số mới
 ENV_FILE="$CONF_DIR/chat-server.env"
-if [ ! -f "$ENV_FILE" ] || [ -n "$PORT" ] || [ -n "$TLS_CERT" ]; then
+if [ ! -f "$ENV_FILE" ] || [ -n "$PORT" ] || [ -n "$TLS_CERT" ] || [ "$PLAIN_HTTP" -eq 1 ]; then
 	if [ -z "$PORT" ] && [ -f "$ENV_FILE" ]; then
 		PORT=$(sed -n 's/^CHAT_OPTS=.*-addr [^:]*:\([0-9]*\).*/\1/p' "$ENV_FILE")
 	fi
 	PORT=${PORT:-8443}
 	OPTS="-addr :$PORT"
-	if [ -n "$TLS_CERT" ] || { [ -f "$ENV_FILE" ] && grep -q '^CHAT_OPTS=.*-tls-cert' "$ENV_FILE"; }; then
+	if [ "$PLAIN_HTTP" -eq 1 ]; then
+		OPTS="$OPTS -http"
+	elif [ -n "$TLS_CERT" ] || { [ -f "$ENV_FILE" ] && grep -q '^CHAT_OPTS=.*-tls-cert' "$ENV_FILE"; }; then
 		OPTS="$OPTS -tls-cert $CONF_DIR/server.crt -tls-key $CONF_DIR/server.key"
+	elif [ -f "$ENV_FILE" ] && grep -q '^CHAT_OPTS=.*-http' "$ENV_FILE"; then
+		OPTS="$OPTS -http" # giữ lựa chọn HTTP cũ khi chỉ đổi cổng
 	fi
 	if [ -f "$HERE/chat-server.env" ]; then
 		grep -v '^CHAT_OPTS=' "$HERE/chat-server.env" > "$ENV_FILE.tmp"
@@ -110,6 +120,17 @@ if [ -n "$ADMIN" ]; then
 		-u "$ADMIN" -p "$ADMIN_PASS" -name "$ADMIN_NAME" || echo "Cảnh báo: không tạo được tài khoản $ADMIN (có thể đã tồn tại)"
 fi
 
+# 8. Chứng chỉ tự ký (khi không dùng chứng chỉ riêng và không chạy HTTP): tạo
+#    trước bằng user dịch vụ để in mã xác nhận; máy chủ cũng tự tạo nếu thiếu.
+MODE=selfsigned
+grep -q '^CHAT_OPTS=.*-tls-cert' "$ENV_FILE" && MODE=custom
+grep -q '^CHAT_OPTS=.*-http' "$ENV_FILE" && MODE=http
+FINGERPRINT=""
+case "$MODE" in
+selfsigned) FINGERPRINT=$(runuser -u "$SVC_USER" -- "$INSTALL_DIR/chat-server" cert -data "$DATA_DIR") || FINGERPRINT="" ;;
+custom) FINGERPRINT=$("$INSTALL_DIR/chat-server" cert -tls-cert "$CONF_DIR/server.crt") || FINGERPRINT="" ;;
+esac
+
 systemctl start chat-server
 sleep 1
 if ! systemctl is-active --quiet chat-server; then
@@ -118,8 +139,8 @@ if ! systemctl is-active --quiet chat-server; then
 fi
 
 [ "$WAS_RUNNING" -eq 1 ] && ACTION="Đã cập nhật" || ACTION="Đã cài"
-SCHEME=http
-grep -q '^CHAT_OPTS=.*-tls-cert' "$ENV_FILE" && SCHEME=https
+SCHEME=https
+[ "$MODE" = http ] && SCHEME=http
 PORT_NOW=$(sed -n 's/^CHAT_OPTS=.*-addr [^:]*:\([0-9]*\).*/\1/p' "$ENV_FILE")
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 
@@ -130,6 +151,17 @@ $ACTION chat-server.
   Dữ liệu            : $DATA_DIR (sao lưu thư mục này)
   Cấu hình           : $ENV_FILE
   Xem log            : journalctl -u chat-server -f
+EOF
+if [ "$MODE" = http ]; then
+	echo "  CẢNH BÁO           : máy chủ chạy HTTP KHÔNG mã hoá (bỏ --http rồi cài lại để bật HTTPS)"
+elif [ -n "$FINGERPRINT" ]; then
+	cat <<EOF
+  Mã xác nhận        : $FINGERPRINT
+                       (ứng dụng hiện mã này khi kết nối lần đầu: nhân viên so khớp rồi bấm "Tin cậy";
+                        in lại: sudo runuser -u $SVC_USER -- $INSTALL_DIR/chat-server cert -data $DATA_DIR)
+EOF
+fi
+cat <<EOF
 
 Tạo tài khoản nhân viên:
   sudo runuser -u $SVC_USER -- $INSTALL_DIR/chat-server useradd -data $DATA_DIR -u lan -p 'MatKhau456' -name "Nguyễn Thị Lan"
