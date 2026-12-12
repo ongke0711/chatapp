@@ -1,0 +1,51 @@
+# Build ứng dụng client Windows 64-bit. Bản macOS cần máy Mac (runner macOS
+# của GitHub không dùng được với tài khoản này): chạy `make client` trên Mac.
+# Chạy khi mở/cập nhật PR, khi đẩy tag v*, hoặc bấm "Run workflow" trên tab Actions.
+# File build nằm ở mục Artifacts của mỗi lần chạy.
+name: Build client
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Địa chỉ máy chủ điền sẵn (để trống: người dùng tự nhập lần đầu)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client/go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/frontend/package-lock.json
+      - name: Cài Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+        working-directory: ${{ runner.temp }}
+        env:
+          GOWORK: 'off'
+      - name: Build
+        working-directory: client
+        run: wails build -clean -platform windows/amd64 -skipbindings -ldflags "-X main.defaultServerURL=$SERVER_URL"
+        env:
+          SERVER_URL: ${{ inputs.server_url }}
+      - name: Nén .exe
+        run: cd client/build/bin && zip -qX ../../../ChatNoiBo-windows-amd64.zip ChatNoiBo.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatNoiBo-windows-amd64
+          path: ChatNoiBo-windows-amd64.zip
+          retention-days: 30

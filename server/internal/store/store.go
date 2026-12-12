@@ -53,9 +53,6 @@ func (s *Store) open() error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// Path là đường dẫn file database.
-func (s *Store) Path() string { return s.path }
-
 // Reopen mở lại database sau khi file bị thay (phục hồi bản sao lưu). Người gọi phải
 // bảo đảm không còn truy vấn nào đang chạy và đã gọi Close trước đó.
 func (s *Store) Reopen() error { return s.open() }
@@ -288,6 +285,19 @@ func (s *Store) SetPassword(ctx context.Context, username, passwordHash string) 
 		return err
 	}
 	return s.UpdatePassword(ctx, id, passwordHash, false, "")
+}
+
+// RequirePasswordChange bắt user đổi mật khẩu ở lần đăng nhập tới
+// (dùng cho tài khoản tạo từ CSV, vì mật khẩu trong file là mật khẩu tạm).
+func (s *Store) RequirePasswordChange(ctx context.Context, userID int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET must_change_password = 1 WHERE id = ?`, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpdatePassword đặt mật khẩu mới cho user.
